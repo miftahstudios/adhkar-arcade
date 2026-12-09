@@ -695,6 +695,7 @@ if (!S.flow || typeof S.flow !== 'object' || Array.isArray(S.flow)) {
   S.flow = { welcomed: hadProgress, starterGiven: hadProgress, gateSeen: hadProgress, earnSeen: hadProgress, keepsakes: hadProgress ? { sprout: true, leaf: true } : {}, dhikrCoins: {} };
 }
 if (!S.flow.keepsakes || typeof S.flow.keepsakes !== 'object') S.flow.keepsakes = {};
+if (!S.flow.howto || typeof S.flow.howto !== 'object') S.flow.howto = {};
 if (!S.flow.dhikrCoins || typeof S.flow.dhikrCoins !== 'object' || Array.isArray(S.flow.dhikrCoins)) S.flow.dhikrCoins = {};
 if (!S.audioListened || typeof S.audioListened !== 'object' || Array.isArray(S.audioListened)) S.audioListened = {};
 
@@ -2952,12 +2953,17 @@ function arcadeRunEnd() {
 /* auto-pause: while the app is in the background the game loop stops
    (requestAnimationFrame does not fire), so the clock stops with it */
 document.addEventListener('visibilitychange', function () {
+  var cur = (typeof arcadeCurrent === 'function') ? arcadeCurrent() : null;
+  if (document.hidden && cur && !cur.countdown && !cur.over && !cur.dying && !cur.paused) {
+    arcadePause(cur); // shows the Paused card and stops the clock
+    return;
+  }
   if (!arcadeRun) return;
   if (document.hidden) {
     if (arcadeRun.timerId) { try { clearInterval(arcadeRun.timerId); } catch (e) {} }
     arcadeRun.timerId = 0;
     try { saveState(); } catch (e) {}
-  } else if (!arcadeRun.timerId) {
+  } else if (!arcadeRun.timerId && !(cur && cur.paused)) {
     arcadeRun.timerId = setInterval(function () { arcadeTimeTick(); }, 1000);
   }
 });
@@ -3129,14 +3135,17 @@ function arcadeStartCard(gameId, emoji, readyText, startId) {
     '<p class="muted">' + readyText + '</p>' +
     '<button class="btn-gold" id="' + startId + '-btn"' + (canPlay ? '' : ' disabled') + '>' +
     (canPlay ? 'Start · ' + GAME_COST + ' 🪙' : needMsg) + '</button>' +
+    '<button class="' + (canPlay ? 'btn-ghost' : 'btn-gold') + ' btn-warmup" data-practice-run="' + gameId + '">🎯 Free warm-up · ' + ARCADE_PRACTICE_SECS + ' s</button>' +
     (canPlay ? '' : '<p class="muted" style="margin-top:8px">Earn coins from morning &amp; evening adhkar and every 33 dhikr in Practice. <button class="link-arrow" data-earn>How earning works</button></p>') +
     '</div>';
 }
 
-/* ---------------- SPROUT (upgraded Doodle Jump-style climber) ----------------
-   Auto-bounces; steer by touch-and-slide. Quick tap = one bonus mid-air jump
-   per platform contact. Difficulty tiers every 100 m: moving platforms,
-   break-after-one-bounce platforms, springs, and a 5-second jetpack pickup. */
+/* ---------------- SPROUT CLIMB ----------------
+   Your own companion bounces upward on its own. Press and slide to steer:
+   the further you slide from where you pressed, the faster it moves.
+   A quick tap = one bonus mid-air jump per bounce. The first 100 m are a
+   gentle on-ramp; tiers every 100 m add moving and breakable platforms,
+   springs and a 5-second jetpack. Shared loop/effects: js/arcade-fx.js */
 
 function sproutSkin() {
   var t = (typeof currentTheme === 'function') ? currentTheme() : 'garden';
@@ -3160,7 +3169,8 @@ function sproutTier(G) { return Math.floor(Math.max(0, -G.minWy / 10) / 100); }
 function sproutAddPlat(G) {
   var top = G.plats.length ? G.plats[G.plats.length - 1].wy : 30;
   var tier = sproutTier(G);
-  var gap = Math.min(118, 62 + G.rng() * 46 + tier * 5); // always clearable (jump ~139px)
+  /* on-ramp: the first 100 m use short, easy gaps; later gaps are always clearable (jump ~139px) */
+  var gap = tier < 1 ? 50 + G.rng() * 30 : Math.min(118, 62 + G.rng() * 46 + tier * 5);
   var w = Math.max(42, G.PW - tier * 3); // platforms narrow with height — difficulty never plateaus
   var kind = 'normal';
   var rt = Math.min(4, tier), r = G.rng();
@@ -3189,20 +3199,44 @@ function sproutGen(G) {
   G.plats = kept;
 }
 
+function sproutJetpackOn(G) {
+  G.jetpack = 5;
+  fxBurst(G, G.x, G.wy - G.camY, ['#ffd94d', '#ff8a65', '#ffffff'], 14, 180);
+  fxFloat(G, G.x, G.wy - G.camY - 40, 'Jetpack!');
+  try { sfx('score'); haptic(20); } catch (e) {}
+}
 function collectJetpack(G) {
   for (var i = 0; i < G.plats.length; i++) {
     var p = G.plats[i];
     if (!p.jetpack || p.broken) continue;
     if (Math.abs(G.x - (p.x + p.w / 2)) < 30 && Math.abs(G.wy - (p.wy - 30)) < 36) {
       p.jetpack = false;
-      G.jetpack = 5;
+      sproutJetpackOn(G);
       break;
     }
+  }
+}
+function sproutAirJump(G) {
+  if (!G.airJump || G.over || G.dying || G.jetpack > 0) return;
+  G.vy = -G.BOUNCE * 0.9;
+  G.airJump = false;
+  G.squash = -0.18;
+  fxBurst(G, G.x, G.wy - G.camY + 16, [G.skin.edge, '#ffffff'], 7, 90);
+  try { sfx('jump'); } catch (e) {}
+}
+function sproutMilestone(G) {
+  var mark = Math.floor(G.score / 50);
+  if (mark > G.lastMark) {
+    G.lastMark = mark;
+    fxFloat(G, G.W / 2, 104, fmtNum(mark * 50) + ' m!');
+    try { sfx('score'); } catch (e) {}
   }
 }
 
 function sproutStep(G, dt) {
   var i, p;
+  G.t += dt;
+  G.squash += (0 - G.squash) * Math.min(1, dt * 12);
   for (i = 0; i < G.plats.length; i++) {
     p = G.plats[i];
     if (p.kind === 'moving' && !p.broken) {
@@ -3212,10 +3246,13 @@ function sproutStep(G, dt) {
     }
     if (p.broken) p.breakT -= dt;
   }
-  if (G.ptr) {
-    var want = (G.ptrX - G.x) * 18;
-    if (want > 520) want = 520;
-    if (want < -520) want = -520;
+  if (G.keyDir) {
+    G.vx = G.keyDir * 360;
+  } else if (G.ptr) {
+    /* joystick-style: speed follows how far the finger slid from where it pressed */
+    var want = (G.ptrX - G.anchorX) * 8;
+    if (want > 380) want = 380;
+    if (want < -380) want = -380;
     G.vx = want;
   } else {
     G.vx *= Math.pow(0.0005, dt);
@@ -3233,6 +3270,7 @@ function sproutStep(G, dt) {
     if (G.wy < G.minWy) { G.minWy = G.wy; G.score = Math.floor(-G.minWy / 10); }
     sproutGen(G);
     collectJetpack(G);
+    sproutMilestone(G);
     if (G.jetpack <= 0) { G.vy = -200; G.airJump = true; }
     return;
   }
@@ -3248,12 +3286,15 @@ function sproutStep(G, dt) {
     for (i = 0; i < G.plats.length; i++) {
       p = G.plats[i];
       if (p.broken) continue;
-      if (prevBottom <= p.wy && nb >= p.wy && G.x + 14 > p.x && G.x - 14 < p.x + p.w) {
+      if (prevBottom <= p.wy && nb >= p.wy && G.x + 18 > p.x && G.x - 18 < p.x + p.w) {
         G.wy = p.wy - 17;
         G.vy = p.spring ? -G.BOUNCE * 1.7 : -G.BOUNCE;
         G.airJump = true; // one bonus mid-air jump per platform contact
+        G.squash = 0.22;
+        fxBurst(G, G.x, p.wy - G.camY, [p.kind === 'break' ? '#c9a227' : G.skin.edge], p.spring ? 12 : 4, p.spring ? 160 : 60);
+        if (p.spring) { try { sfx('jump'); } catch (e) {} }
         if (p.kind === 'break') { p.broken = true; p.breakT = 0.35; }
-        if (p.jetpack) { p.jetpack = false; G.jetpack = 5; }
+        if (p.jetpack) { p.jetpack = false; sproutJetpackOn(G); }
         break;
       }
     }
@@ -3261,101 +3302,110 @@ function sproutStep(G, dt) {
   collectJetpack(G);
   if (G.wy < G.camY + G.H * 0.42) G.camY = G.wy - G.H * 0.42;
   if (G.wy < G.minWy) { G.minWy = G.wy; G.score = Math.floor(-G.minWy / 10); }
+  sproutMilestone(G);
   sproutGen(G);
-  if (G.wy - G.camY > G.H + 60) sproutGameOver(G);
+  if (G.wy - G.camY > G.H + 60) arcadeDie(G, G.x, G.H - 16, [G.skin.edge, '#ffffff', '#ffd94d']);
 }
 
+function sproutDrawSpring(ctx, x, y, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - 8, y);
+  for (var k = 1; k <= 4; k++) ctx.lineTo(x + (k % 2 ? 8 : -8), y - k * 3.2);
+  ctx.stroke();
+  ctx.fillStyle = color; ctx.fillRect(x - 10, y - 15, 20, 3);
+}
 function sproutDraw(G) {
   var ctx = G.ctx, W = G.W, H = G.H, skin = G.skin, i;
-  var bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, skin.bgTop); bg.addColorStop(1, skin.bgBot);
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  for (i = 0; i < 24; i++) {
-    var dx = (i * 97) % W;
-    var yy = (((i * 57) % H - G.camY * 0.3) % H + H) % H;
-    ctx.fillRect(dx, yy, 3, 3);
-  }
+  arcadeBackdrop(ctx, W, H, G.bd, G.camY, 'v');
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (i = 0; i < G.plats.length; i++) {
     var p = G.plats[i], sy = p.wy - G.camY;
     if (sy < -40 || sy > H + 40) continue;
     var alpha = (p.broken && p.breakT > 0) ? Math.max(0.15, p.breakT / 0.35) : 1;
     ctx.globalAlpha = alpha;
+    var drop = p.broken ? (0.35 - p.breakT) * 60 : 0;
     if (p.kind === 'break') ctx.fillStyle = '#8a6a4a';
     else if (p.kind === 'moving') ctx.fillStyle = '#5a7a9a';
     else ctx.fillStyle = skin.plat;
-    sproutRoundRect(ctx, p.x, sy, p.w, G.PH, 7); ctx.fill();
+    sproutRoundRect(ctx, p.x, sy + drop, p.w, G.PH, 7); ctx.fill();
     ctx.fillStyle = p.kind === 'break' ? '#c9a227' : skin.edge;
-    ctx.fillRect(p.x + 4, sy, p.w - 8, 3);
-    ctx.font = '13px serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    if (p.kind === 'moving') ctx.fillText('⇄', p.x + p.w / 2, sy + 8);
-    if (p.kind === 'break' && !p.broken) ctx.fillText('✕', p.x + p.w / 2, sy + 8);
-    if (p.spring) { ctx.font = '15px serif'; ctx.fillText('🌀', p.x + p.w / 2, sy - 4); }
-    if (p.jetpack) { ctx.font = '20px serif'; ctx.fillText('🚀', p.x + p.w / 2, sy - 22); }
+    ctx.fillRect(p.x + 4, sy + drop, p.w - 8, 3);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    var mx = p.x + p.w / 2, my = sy + drop + 8;
+    if (p.kind === 'moving') { // little arrows both ways
+      ctx.beginPath(); ctx.moveTo(mx - 10, my); ctx.lineTo(mx - 5, my - 3); ctx.moveTo(mx - 10, my); ctx.lineTo(mx - 5, my + 3);
+      ctx.moveTo(mx + 10, my); ctx.lineTo(mx + 5, my - 3); ctx.moveTo(mx + 10, my); ctx.lineTo(mx + 5, my + 3); ctx.stroke();
+    }
+    if (p.kind === 'break') { // a crack
+      ctx.beginPath(); ctx.moveTo(mx - 7, sy + drop + 3); ctx.lineTo(mx - 1, my); ctx.lineTo(mx - 4, sy + drop + G.PH - 2);
+      ctx.moveTo(mx - 1, my); ctx.lineTo(mx + 7, my - 2); ctx.stroke();
+    }
+    if (p.spring) sproutDrawSpring(ctx, mx, sy, '#ffd94d');
+    if (p.jetpack) { ctx.font = '20px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif'; ctx.fillText('🚀', mx, sy - 22); }
     ctx.globalAlpha = 1;
   }
   var sxy = G.wy - G.camY;
-  if (G.jetpack > 0) { ctx.font = '22px serif'; ctx.fillText('🔥', G.x, sxy + 24); }
-  else if (G.airJump) { ctx.font = '13px serif'; ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillText('✦', G.x + 20, sxy - 20); }
-  ctx.font = '36px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif';
-  ctx.fillText(G.costume.emoji, G.x, sxy);
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  sproutRoundRect(ctx, 10, 10, 118, 34, 10); ctx.fill();
-  ctx.fillStyle = '#f4efe3'; ctx.font = '700 16px Nunito,sans-serif';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('▲ ' + G.score, 22, 28);
-  ctx.textAlign = 'right';
-  ctx.fillText('Best ' + Math.max(arcadeHigh('sprout'), G.score), W - 22, 28);
+  if (G.jetpack > 0) { // flickering flame under the climber
+    var fl = 14 + Math.sin(G.t * 40) * 5;
+    ctx.fillStyle = '#ff8a3d';
+    ctx.beginPath(); ctx.moveTo(G.x - 9, sxy + 14); ctx.lineTo(G.x, sxy + 14 + fl + 8); ctx.lineTo(G.x + 9, sxy + 14); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffe27a';
+    ctx.beginPath(); ctx.moveTo(G.x - 5, sxy + 14); ctx.lineTo(G.x, sxy + 14 + fl); ctx.lineTo(G.x + 5, sxy + 14); ctx.closePath(); ctx.fill();
+  }
+  var img = G.hero;
+  if (img && img.complete && img.naturalWidth) {
+    var hh = 82, ww = hh * 200 / 246, sq = G.squash;
+    ctx.save();
+    ctx.translate(G.x, sxy + 17);
+    ctx.scale(1 + sq * 0.8, 1 - sq);
+    ctx.drawImage(img, -ww / 2, -hh * 0.976, ww, hh);
+    ctx.restore();
+  } else {
+    ctx.font = '36px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif';
+    ctx.fillText('🌱', G.x, sxy);
+  }
+  if (G.costume && G.costume.id !== 'sproutling') { // the chosen costume, worn as a badge
+    ctx.font = '17px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif';
+    ctx.fillText(G.costume.emoji, G.x + 15, sxy + 6);
+  }
+  if (G.airJump && G.jetpack <= 0) { ctx.font = '700 13px Nunito,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText('✦', G.x - 20, sxy - 6); }
+  arcadeHud(G, '▲ ' + G.score + ' m', fmtNum(Math.max(arcadeHigh('sprout'), G.score)) + ' m');
   if (G.jetpack > 0) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd94d';
-    ctx.font = '700 14px Nunito,sans-serif';
-    ctx.fillText('🚀 ' + G.jetpack.toFixed(1) + 's', W / 2, 60);
+    ctx.font = '800 14px Nunito,sans-serif';
+    ctx.fillText('🚀 ' + G.jetpack.toFixed(1) + 's', W / 2, 96);
   }
 }
 
 function sproutGameOver(G) {
-  if (G.over) return;
-  G.over = true;
-  if (sproutG === G) { arcadeCancel(sproutG); sproutG = null; }
-  var oldBest = arcadeHigh('sprout');
-  var isBest = setArcadeHigh('sprout', G.score);
-  var extra = arcadeUnlockLines([SPROUT_COSTUMES], oldBest, arcadeHigh('sprout'));
-  var over = el('sprout-over');
-  if (!over) return;
-  over.innerHTML = arcadeOverHtml('sprout', G.score, 'm', isBest, extra);
-  over.hidden = false;
-  wireArcadeOver(over, startSproutRun);
-  if (isBest) {
-    try { celebrate({ emoji: '🧗', title: 'New best climb!', sub: 'You reached ' + fmtNum(G.score) + ' m — alhamdulillah!' }); } catch (e) {}
-  }
-  arcadeRunEnd();
-  arcadeBreath(isBest);
+  arcadeFinish(G, 'm', [SPROUT_COSTUMES],
+    { emoji: '🧗', title: 'New best climb!', sub: 'You reached ' + fmtNum(G.score) + ' m — alhamdulillah!' });
 }
 
-function startSproutRun() {
-  var attempt = arcadeStartDeduct('sprout');
-  if (!attempt) return;
+/* practice === true: a free 30-second warm-up (no coins, no clock, no best) */
+function startSproutRun(practice) {
+  practice = practice === true;
+  var attempt = practice ? 0 : arcadeStartDeduct('sprout');
+  if (!practice && !attempt) return;
   var wrap = el('sprout-wrap');
   if (wrap) wrap.hidden = false;
   var setup = arcadeCanvas('sprout-wrap', 'sprout-canvas', 480);
   if (!setup) return;
   stopArcade();
-  arcadeCommitStart('sprout');
+  if (!practice) arcadeCommitStart('sprout');
   arcadeShowRun('sprout-wrap', 'sprout-over', 'sprout-start-card');
   var canvas = setup.canvas;
-  var skin = sproutSkin();
-  var rng = sproutRng(attempt * 7919 + 13);
   var W = setup.W, H = setup.H;
   var G = {
-    ctx: setup.ctx, W: W, H: H, skin: skin, rng: rng,
-    x: W / 2, wy: 0, vy: 0, vx: 0,
+    ctx: setup.ctx, W: W, H: H, skin: sproutSkin(), bd: arcadeSkin(), practice: practice,
+    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 7919 + 13),
+    x: W / 2, wy: 0, vy: 0, vx: 0, t: 0, squash: 0, lastMark: 0,
     camY: 0, minWy: 0, score: 0,
     plats: [], raf: 0, over: false,
-    ptr: false, ptrX: W / 2, downT: 0, downX: 0, downY: 0,
+    ptr: false, ptrX: W / 2, anchorX: W / 2, downT: 0, downX: 0, downY: 0, keyDir: 0,
     airJump: false, jetpack: 0,
+    hero: arcadeBuddyImage(),
     costume: sproutCostumeById(S.sproutEquipped),
     GRAV: 2300, BOUNCE: 800, PW: 66, PH: 14
   };
@@ -3363,19 +3413,15 @@ function startSproutRun() {
   for (var i = 0; i < 14; i++) sproutAddPlat(G);
   G.vy = -G.BOUNCE; // launch immediately — the first jump starts with the run
   sproutG = G;
-  G.countdown = true; // input + loop wait for the 3-2-1
   function toX(e) {
-    try {
-      var r = canvas.getBoundingClientRect();
-      return e.clientX - r.left;
-    } catch (err) { return G.x; }
+    try { return e.clientX - canvas.getBoundingClientRect().left; } catch (err) { return G.x; }
   }
   canvas.onpointerdown = function (e) {
-    if (G.countdown) return;
-    G.ptr = true; G.ptrX = toX(e);
+    if (e.preventDefault) e.preventDefault();
+    if (G.countdown || G.paused || G.dying) return;
+    G.ptr = true; G.ptrX = G.anchorX = toX(e);
     G.downT = nowMs(); G.downX = e.clientX; G.downY = e.clientY;
     try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-    if (e.preventDefault) e.preventDefault();
   };
   canvas.onpointermove = function (e) { if (G.ptr) G.ptrX = toX(e); };
   canvas.onpointerup = function (e) {
@@ -3383,35 +3429,25 @@ function startSproutRun() {
     if (G.ptr && e && typeof e.clientX === 'number') {
       var dtms = nowMs() - G.downT;
       var moved = Math.hypot(e.clientX - G.downX, e.clientY - G.downY);
-      if (dtms < 260 && moved < 16 && G.airJump && !G.over && G.jetpack <= 0) {
-        G.vy = -G.BOUNCE * 0.9;
-        G.airJump = false;
-      }
+      if (dtms < 260 && moved < 16) sproutAirJump(G);
     }
     G.ptr = false;
   };
   canvas.onpointercancel = function () { G.ptr = false; };
-  arcadeCountdown('sprout-over', function () {
-    if (!sproutG || sproutG !== G || G.over) return;
-    G.countdown = false;
-    arcadeRunBegin('sprout'); // the clock starts at Go
-    G.last = nowMs();
-    (function kick() {
-      if (!sproutG || sproutG !== G || G.over) return;
-      var t = nowMs(), dt = (t - G.last) / 1000;
-      G.last = t;
-      if (dt > 0.05) dt = 0.05;
-      if (dt < 0) dt = 0;
-      sproutStep(G, dt);
-      sproutDraw(G);
-      if (!G.over) G.raf = requestAnimationFrame(kick);
-    })();
-  });
+  G.onKey = function (k, down, rep) {
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A') G.keyL = down;
+    else if (k === 'ArrowRight' || k === 'd' || k === 'D') G.keyR = down;
+    else if (down && !rep && (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W')) sproutAirJump(G);
+    G.keyDir = (G.keyR ? 1 : 0) - (G.keyL ? 1 : 0);
+  };
+  arcadeBoot(G, { gameId: 'sprout', live: function () { return sproutG === G; },
+    step: sproutStep, draw: sproutDraw, finish: function () { sproutGameOver(G); } });
 }
 
-/* ---------------- FLIP RUNNER (Gravity Guy-style) ----------------
+/* ---------------- FLIP RUNNER ----------------
    The runner sprints right on its own; tap anywhere to flip gravity and run
-   on the ceiling. Dodge gaps and spike blocks. Endless, scored in meters. */
+   on the ceiling. Only one side ever has a gap at a time, so a flip always
+   saves you. Starts slow and gap-friendly; spikes appear from 200 m. */
 function flipSkin() {
   var t = currentTheme();
   if (t === 'highway') return { bgTop: '#1a2233', bgBot: '#0a0e16', ground: '#3a4a63', edge: '#ffd23f' };
@@ -3419,24 +3455,30 @@ function flipSkin() {
   return { bgTop: '#14231a', bgBot: '#0b100e', ground: '#2f6b4f', edge: '#9fe0b8' };
 }
 function flipGen(G, tier) {
-  function genSide(nextKey, list, isFloor) {
-    while (G[nextKey] < G.W + 140) {
-      var gap = 90 + G.rng() * 90 + tier * 14;
-      var w = 150 + G.rng() * 170;
-      var x = G[nextKey] + gap;
-      list.push({ x: x, w: w });
-      if (tier >= 1 && w > 200 && G.rng() < 0.22 + tier * 0.04) {
-        G.obs.push({ x: x + 50 + G.rng() * (w - 120), side: isFloor ? 'floor' : 'ceil' });
-      }
-      G[nextKey] = x + w;
+  while (G.cursor < G.W + 200) {
+    var easy = tier < 1;
+    var solid = (easy ? 260 : 160) + G.rng() * (easy ? 200 : 170);
+    var gap = easy ? 70 + G.rng() * 40 : 90 + G.rng() * 80 + Math.min(tier, 6) * 12;
+    var floorGap = G.rng() < 0.5;
+    var gx = G.cursor + solid, segStart = G.cursor;
+    (floorGap ? G.floors : G.ceils).push({ x: segStart, w: gx - segStart });
+    (floorGap ? G.ceils : G.floors).push({ x: segStart, w: gx + gap - segStart }); // the other side stays solid over the gap
+    if (tier >= 2 && solid > 230 && G.rng() < 0.2 + tier * 0.04) {
+      G.obs.push({ x: segStart + 60 + G.rng() * (solid - 150), side: floorGap ? 'floor' : 'ceil' });
     }
+    G.cursor = gx + gap;
   }
-  genSide('nextF', G.floors, true);
-  genSide('nextC', G.ceils, false);
+}
+function flipDoFlip(G) {
+  if (G.over || G.dying) return;
+  G.g *= -1; G.vy = 0; G.grounded = false;
+  fxBurst(G, G.x, G.y, [G.custom.shirt.color || '#ffffff', G.skin.edge], 6, 90);
+  try { sfx('flip'); haptic(6); } catch (e) {}
 }
 function flipStep(G, dt) {
   var tier = Math.floor(G.score / 100);
-  var speed = 235 + tier * 30;
+  /* on-ramp: 180 px/s at the start, reaching the full curve by 200 m */
+  var speed = G.score < 200 ? 180 + G.score / 200 * 115 : Math.min(560, 235 + tier * 30);
   var floorY = G.H - 46, ceilY = 46;
   G.vy += G.g * 2600 * dt;
   if (G.vy > 1500) G.vy = 1500;
@@ -3444,11 +3486,13 @@ function flipStep(G, dt) {
   G.y += G.vy * dt;
   G.dist += speed * dt;
   G.score = Math.floor(G.dist / 40);
-  var i;
-  for (i = 0; i < G.floors.length; i++) G.floors[i].x -= speed * dt;
-  for (i = 0; i < G.ceils.length; i++) G.ceils[i].x -= speed * dt;
-  for (i = 0; i < G.obs.length; i++) G.obs[i].x -= speed * dt;
-  G.nextF -= speed * dt; G.nextC -= speed * dt; // scroll spawn cursors so the run stays endless
+  var mark = Math.floor(G.score / 100);
+  if (mark > G.lastMark) { G.lastMark = mark; fxFloat(G, G.W / 2, 96, fmtNum(mark * 100) + ' m!'); try { sfx('score'); } catch (e) {} }
+  var i, sh = speed * dt;
+  for (i = 0; i < G.floors.length; i++) G.floors[i].x -= sh;
+  for (i = 0; i < G.ceils.length; i++) G.ceils[i].x -= sh;
+  for (i = 0; i < G.obs.length; i++) G.obs[i].x -= sh;
+  G.cursor -= sh; // scroll the spawn cursor so the run stays endless
   var px = G.x;
   function segAt(list) {
     for (var k = 0; k < list.length; k++) {
@@ -3459,21 +3503,26 @@ function flipStep(G, dt) {
   }
   if (G.g > 0) {
     var f = segAt(G.floors);
-    if (f && G.vy >= 0 && G.y + G.h / 2 >= floorY) { G.y = floorY - G.h / 2; G.vy = 0; G.grounded = true; }
-    else if (G.grounded && !f) G.grounded = false;
-    if (G.y - G.h / 2 > G.H + 50) { flipGameOver(G); return; }
+    if (f && G.vy >= 0 && G.y + G.h / 2 >= floorY && G.y + G.h / 2 <= floorY + 24) {
+      if (!G.grounded) fxBurst(G, G.x, floorY, [G.skin.edge], 4, 60);
+      G.y = floorY - G.h / 2; G.vy = 0; G.grounded = true;
+    } else if (G.grounded && !f) G.grounded = false;
+    if (G.y - G.h / 2 > G.H) { arcadeDie(G, G.x, G.H - 12); return; }
   } else {
     var c = segAt(G.ceils);
-    if (c && G.vy <= 0 && G.y - G.h / 2 <= ceilY) { G.y = ceilY + G.h / 2; G.vy = 0; G.grounded = true; }
-    else if (G.grounded && !c) G.grounded = false;
-    if (G.y + G.h / 2 < -50) { flipGameOver(G); return; }
+    if (c && G.vy <= 0 && G.y - G.h / 2 <= ceilY && G.y - G.h / 2 >= ceilY - 24) {
+      if (!G.grounded) fxBurst(G, G.x, ceilY, [G.skin.edge], 4, 60);
+      G.y = ceilY + G.h / 2; G.vy = 0; G.grounded = true;
+    } else if (G.grounded && !c) G.grounded = false;
+    if (G.y + G.h / 2 < 0) { arcadeDie(G, G.x, 12); return; }
   }
   for (i = 0; i < G.obs.length; i++) {
     var o = G.obs[i];
-    var oy = o.side === 'floor' ? floorY - 24 : ceilY;
-    if (G.x + G.w / 2 > o.x && G.x - G.w / 2 < o.x + 24 &&
-        G.y + G.h / 2 > oy && G.y - G.h / 2 < oy + 24) {
-      flipGameOver(G); return;
+    /* hit box hugs the triangle: its middle, and its lower two-thirds */
+    var top = o.side === 'floor' ? floorY - 16 : ceilY, bot = o.side === 'floor' ? floorY : ceilY + 16;
+    if (G.x + G.w / 2 > o.x + 6 && G.x - G.w / 2 < o.x + 18 &&
+        G.y + G.h / 2 > top && G.y - G.h / 2 < bot) {
+      arcadeDie(G, G.x, G.y, ['#d9534f', '#ffffff', '#ffd94d']); return;
     }
   }
   flipGen(G, tier);
@@ -3484,96 +3533,77 @@ function flipStep(G, dt) {
 function flipDraw(G) {
   var ctx = G.ctx, W = G.W, H = G.H, skin = G.skin, i;
   var floorY = H - 46, ceilY = 46;
-  var bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, skin.bgTop); bg.addColorStop(1, skin.bgBot);
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = skin.ground;
-  for (i = 0; i < G.ceils.length; i++) {
-    var c = G.ceils[i];
-    ctx.fillRect(c.x, 0, c.w, ceilY);
+  arcadeBackdrop(ctx, W, H, G.bd, G.dist, 'h');
+  function slab(sg, y, h, edgeY) {
+    ctx.fillStyle = skin.ground;
+    ctx.fillRect(sg.x, y, sg.w, h);
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    for (var sx = Math.ceil(sg.x / 28) * 28; sx < sg.x + sg.w - 6; sx += 28) ctx.fillRect(sx, y + 6, 3, h - 12);
+    ctx.fillStyle = skin.edge;
+    ctx.fillRect(sg.x, edgeY, sg.w, 3);
   }
-  for (i = 0; i < G.floors.length; i++) {
-    var f = G.floors[i];
-    ctx.fillRect(f.x, floorY, f.w, H - floorY);
-  }
-  ctx.fillStyle = skin.edge;
-  for (i = 0; i < G.ceils.length; i++) ctx.fillRect(G.ceils[i].x, ceilY - 3, G.ceils[i].w, 3);
-  for (i = 0; i < G.floors.length; i++) ctx.fillRect(G.floors[i].x, floorY, G.floors[i].w, 3);
+  for (i = 0; i < G.ceils.length; i++) slab(G.ceils[i], 0, ceilY, ceilY - 3);
+  for (i = 0; i < G.floors.length; i++) slab(G.floors[i], floorY, H - floorY, floorY);
   // spike obstacles
-  ctx.fillStyle = '#d9534f';
   for (i = 0; i < G.obs.length; i++) {
     var o = G.obs[i];
-    var oy = o.side === 'floor' ? floorY : ceilY;
-    ctx.beginPath();
-    if (o.side === 'floor') {
-      ctx.moveTo(o.x, oy); ctx.lineTo(o.x + 12, oy - 24); ctx.lineTo(o.x + 24, oy);
-    } else {
-      ctx.moveTo(o.x, oy); ctx.lineTo(o.x + 12, oy + 24); ctx.lineTo(o.x + 24, oy);
-    }
-    ctx.closePath(); ctx.fill();
+    var oy = o.side === 'floor' ? floorY : ceilY, d = o.side === 'floor' ? -1 : 1;
+    ctx.fillStyle = '#d9534f';
+    ctx.beginPath(); ctx.moveTo(o.x, oy); ctx.lineTo(o.x + 12, oy + d * 24); ctx.lineTo(o.x + 24, oy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath(); ctx.moveTo(o.x + 7, oy); ctx.lineTo(o.x + 12, oy + d * 20); ctx.lineTo(o.x + 12, oy); ctx.closePath(); ctx.fill();
   }
-  // runner: shirt torso, head, hat, shoes (flips with gravity)
+  // runner: shirt torso, head, hat, running shoes (flips with gravity)
   var up = G.g < 0 ? -1 : 1;
   var cx = G.x, cy = G.y;
+  var stride = G.grounded ? Math.sin(G.dist / 9) * 6 : 3;
   ctx.fillStyle = G.custom.shoes.color || '#8a6a4a';
-  ctx.fillRect(cx - 11, cy + up * (G.h / 2 - 6), 9, 6);
-  ctx.fillRect(cx + 2, cy + up * (G.h / 2 - 6), 9, 6);
+  ctx.fillRect(cx - 10 + stride, cy + up * (G.h / 2 - 6) - (up > 0 ? 0 : 0), 10, 6);
+  ctx.fillRect(cx + 1 - stride, cy + up * (G.h / 2 - 6), 10, 6);
   ctx.fillStyle = G.custom.shirt.color || '#f4efe3';
   sproutRoundRect(ctx, cx - G.w / 2, cy - G.h / 2 + (up > 0 ? 8 : 0), G.w, G.h - 8, 6);
   ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.fillRect(cx - G.w / 2 + 4, cy - up * 2, G.w - 8, 3);
+  var hy = cy - up * (G.h / 2 - 4);
   ctx.fillStyle = '#e8b98a';
-  ctx.beginPath(); ctx.arc(cx, cy - up * (G.h / 2 - 4), 9, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, hy, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2b1d12';
+  ctx.beginPath(); ctx.arc(cx + 4, hy - up * 1, 1.6, 0, Math.PI * 2); ctx.fill();
   if (G.custom.hat.color) {
     ctx.fillStyle = G.custom.hat.color;
-    ctx.beginPath(); ctx.arc(cx, cy - up * (G.h / 2 - 4), 9, Math.PI, 0); ctx.fill();
-    ctx.fillRect(cx - 9, cy - up * (G.h / 2 - 4) - (up > 0 ? 2 : -2), 18, 3);
+    ctx.beginPath();
+    if (up > 0) ctx.arc(cx, hy, 9, Math.PI, 0); else ctx.arc(cx, hy, 9, 0, Math.PI);
+    ctx.fill();
+    ctx.fillRect(up > 0 ? cx - 2 : cx - 9, hy - (up > 0 ? 2 : -1), 13, 3);
   }
-  // HUD
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  sproutRoundRect(ctx, 10, 10, 118, 34, 10); ctx.fill();
-  ctx.fillStyle = '#f4efe3'; ctx.font = '700 16px Nunito,sans-serif';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('➤ ' + G.score + ' m', 22, 28);
-  ctx.textAlign = 'right';
-  ctx.fillText('Best ' + Math.max(arcadeHigh('flip'), G.score) + ' m', W - 22, 28);
+  arcadeHud(G, '➤ ' + G.score + ' m', fmtNum(Math.max(arcadeHigh('flip'), G.score)) + ' m');
 }
 function flipGameOver(G) {
-  if (G.over) return;
-  G.over = true;
-  if (flipG === G) { arcadeCancel(flipG); flipG = null; }
-  var oldBest = arcadeHigh('flip');
-  var isBest = setArcadeHigh('flip', G.score);
-  var extra = arcadeUnlockLines([FLIP_SHIRTS, FLIP_SHOES, FLIP_HATS], oldBest, arcadeHigh('flip'));
-  var over = el('flip-over');
-  if (!over) return;
-  over.innerHTML = arcadeOverHtml('flip', G.score, 'm', isBest, extra);
-  over.hidden = false;
-  wireArcadeOver(over, startFlipRun);
-  if (isBest) {
-    try { celebrate({ emoji: '🌀', title: 'New best run!', sub: 'You ran ' + fmtNum(G.score) + ' m — alhamdulillah!' }); } catch (e) {}
-  }
-  arcadeRunEnd();
-  arcadeBreath(isBest);
+  arcadeFinish(G, 'm', [FLIP_SHIRTS, FLIP_SHOES, FLIP_HATS],
+    { emoji: '🌀', title: 'New best run!', sub: 'You ran ' + fmtNum(G.score) + ' m — alhamdulillah!' });
 }
-function startFlipRun() {
-  var attempt = arcadeStartDeduct('flip');
-  if (!attempt) return;
+function startFlipRun(practice) {
+  practice = practice === true;
+  var attempt = practice ? 0 : arcadeStartDeduct('flip');
+  if (!practice && !attempt) return;
   var wrap = el('flip-wrap');
   if (wrap) wrap.hidden = false;
   var setup = arcadeCanvas('flip-wrap', 'flip-canvas', 420);
   if (!setup) return;
   stopArcade();
-  arcadeCommitStart('flip');
+  if (!practice) arcadeCommitStart('flip');
   arcadeShowRun('flip-wrap', 'flip-over', 'flip-start-card');
   var canvas = setup.canvas;
   var W = setup.W, H = setup.H;
   var G = {
-    ctx: setup.ctx, W: W, H: H, rng: sproutRng(attempt * 104729 + 7),
+    ctx: setup.ctx, W: W, H: H, practice: practice,
+    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 104729 + 7),
     x: Math.round(W * 0.32), y: H - 46 - 17, vy: 0, g: 1, w: 26, h: 34,
-    dist: 0, score: 0, grounded: true,
-    floors: [{ x: -60, w: W + 240 }], ceils: [{ x: -60, w: W + 240 }],
-    nextF: W + 180, nextC: W + 180, obs: [],
-    skin: flipSkin(), raf: 0, over: false,
+    dist: 0, score: 0, grounded: true, lastMark: 0,
+    floors: [{ x: -60, w: W + 660 }], ceils: [{ x: -60, w: W + 660 }], // a long safe start
+    cursor: W + 600, obs: [],
+    skin: flipSkin(), bd: arcadeSkin(), raf: 0, over: false,
     custom: {
       shirt: flipOptById(FLIP_SHIRTS, S.flipCustom.shirt),
       shoes: flipOptById(FLIP_SHOES, S.flipCustom.shoes),
@@ -3581,168 +3611,136 @@ function startFlipRun() {
     }
   };
   flipG = G;
-  G.countdown = true; // input + loop wait for the 3-2-1
   canvas.onpointerdown = function (e) {
     if (e.preventDefault) e.preventDefault();
-    if (G.countdown) return;
-    if (flipG === G && !G.over) { G.g *= -1; G.vy = 0; G.grounded = false; }
+    if (G.countdown || G.paused) return;
+    if (flipG === G) flipDoFlip(G);
   };
-  G.last = nowMs();
-  arcadeCountdown('flip-over', function () {
-    if (!flipG || flipG !== G || G.over) return;
-    G.countdown = false;
-    arcadeRunBegin('flip'); // the clock starts at Go
-    G.last = nowMs();
-    (function kick() {
-      if (!flipG || flipG !== G || G.over) return;
-      var t = nowMs(), dt = (t - G.last) / 1000;
-      G.last = t;
-      if (dt > 0.05) dt = 0.05;
-      if (dt < 0) dt = 0;
-      flipStep(G, dt);
-      flipDraw(G);
-      if (!G.over) G.raf = requestAnimationFrame(kick);
-    })();
-  });
+  G.onKey = function (k, down, rep) {
+    if (down && !rep && (k === ' ' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'w' || k === 'W' || k === 's' || k === 'S')) flipDoFlip(G);
+  };
+  arcadeBoot(G, { gameId: 'flip', live: function () { return flipG === G; },
+    step: flipStep, draw: flipDraw, finish: function () { flipGameOver(G); } });
 }
 
-/* ---------------- FIREFLY FLIGHT (Flappy-style) ----------------
-   Tap anywhere to flap through garden arch gaps. One point per arch;
-   arches narrow and speed rises with score. */
-function startFireflyRun() {
-  var attempt = arcadeStartDeduct('firefly');
-  if (!attempt) return;
+/* ---------------- FIREFLY FLIGHT ----------------
+   Tap to flap through the arches. The firefly hovers until your first tap;
+   the first arches are wide with gentle height changes, then they narrow
+   and speed rises with score. One point per arch. */
+function fireflyFlap(G) {
+  if (G.over || G.dying) return;
+  G.hover = false;
+  G.vy = -400;
+  G.flapT = 0.2;
+}
+function startFireflyRun(practice) {
+  practice = practice === true;
+  var attempt = practice ? 0 : arcadeStartDeduct('firefly');
+  if (!practice && !attempt) return;
   var wrap = el('firefly-wrap');
   if (wrap) wrap.hidden = false;
   var setup = arcadeCanvas('firefly-wrap', 'firefly-canvas', 480);
   if (!setup) return;
   stopArcade();
-  arcadeCommitStart('firefly');
+  if (!practice) arcadeCommitStart('firefly');
   arcadeShowRun('firefly-wrap', 'firefly-over', 'firefly-start-card');
   var canvas = setup.canvas;
   var W = setup.W, H = setup.H;
   var G = {
-    ctx: setup.ctx, W: W, H: H, rng: sproutRng(attempt * 1299709 + 3),
-    x: Math.round(W * 0.35), y: Math.round(H * 0.45), vy: 0, r: 12,
-    arches: [], nextX: W + 120, score: 0, over: false, raf: 0,
+    ctx: setup.ctx, W: W, H: H, practice: practice,
+    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 1299709 + 3),
+    x: Math.round(W * 0.35), y: Math.round(H * 0.45), vy: 0, r: 12, t: 0, flapT: 0,
+    hover: true, scroll: 0, archCount: 0, lastGy: Math.round(H * 0.45),
+    arches: [], nextX: W + 120, score: 0, over: false, raf: 0, bd: arcadeSkin(),
     glow: colorOptById(FIREFLY_GLOWS, S.fireflyGlow).color || '#ffd94d'
   };
   fireflyG = G;
-  G.countdown = true; // input + loop wait for the 3-2-1
   canvas.onpointerdown = function (e) {
     if (e.preventDefault) e.preventDefault();
-    if (G.countdown) return;
-    if (fireflyG === G && !G.over) G.vy = -430;
+    if (G.countdown || G.paused) return;
+    if (fireflyG === G) fireflyFlap(G);
   };
-  arcadeCountdown('firefly-over', function () {
-    if (!fireflyG || fireflyG !== G || G.over) return;
-    G.countdown = false;
-    arcadeRunBegin('firefly'); // the clock starts at Go
-    G.last = nowMs();
-    (function kick() {
-      if (!fireflyG || fireflyG !== G || G.over) return;
-    var t = nowMs(), dt = (t - G.last) / 1000;
-    G.last = t;
-    if (dt > 0.05) dt = 0.05;
-    if (dt < 0) dt = 0;
-    fireflyStep(G, dt);
-    fireflyDraw(G);
-    if (!G.over) G.raf = requestAnimationFrame(kick);
-    })();
-  });
+  G.onKey = function (k, down, rep) {
+    if (down && !rep && (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W')) fireflyFlap(G);
+  };
+  arcadeBoot(G, { gameId: 'firefly', live: function () { return fireflyG === G; },
+    step: fireflyStep, draw: fireflyDraw, finish: function () { fireflyGameOver(G); } });
 }
 function fireflyStep(G, dt) {
+  G.t += dt;
+  G.flapT = Math.max(0, G.flapT - dt);
+  if (G.hover) { G.y = G.H * 0.45 + Math.sin(G.t * 3) * 8; return; } // waits for the first tap
   var speed = Math.min(430, 195 + G.score * 2.4);
-  G.vy += 1500 * dt;
-  if (G.vy > 900) G.vy = 900;
+  G.vy += 1200 * dt;
+  if (G.vy > 800) G.vy = 800;
   G.y += G.vy * dt;
+  G.scroll += speed * dt;
   var i, a;
   for (i = 0; i < G.arches.length; i++) {
     a = G.arches[i];
     a.x -= speed * dt;
-    if (!a.passed && a.x + a.w < G.x) { a.passed = true; G.score++; }
+    if (!a.passed && a.x + a.w < G.x) {
+      a.passed = true; G.score++;
+      fxFloat(G, G.x, G.y - 30, '+1');
+      fxBurst(G, G.x, G.y, [G.glow, '#ffffff'], 8, 110);
+      try { sfx('score'); haptic(8); } catch (e) {}
+    }
   }
   G.nextX -= speed * dt; // scroll the spawn cursor with the world so arches keep coming
   while (G.nextX < G.W + 160) {
-    var gapH = Math.max(112, 178 - G.score * 1.7);
-    var gy = 100 + G.rng() * (G.H - 200);
+    var gapH = Math.max(112, 200 - G.score * 2.2);
+    var gy;
+    if (G.archCount < 10) { // gentle start: small height changes between neighbours
+      gy = G.lastGy + (G.rng() - 0.5) * 240;
+      gy = Math.max(100, Math.min(G.H - 100, gy));
+    } else {
+      gy = 100 + G.rng() * (G.H - 200);
+    }
+    G.lastGy = gy; G.archCount++;
     G.arches.push({ x: G.nextX, gapY: gy, gapH: gapH, w: 56, passed: false });
     G.nextX += 235 + G.rng() * 60;
   }
   G.arches = G.arches.filter(function (x) { return x.x + x.w > -60; });
-  if (G.y - G.r < 0 || G.y + G.r > G.H) { fireflyGameOver(G); return; }
+  if (G.y - G.r < 0 || G.y + G.r > G.H) { arcadeDie(G, G.x, Math.max(8, Math.min(G.H - 8, G.y)), [G.glow, '#ffffff']); return; }
   for (i = 0; i < G.arches.length; i++) {
     a = G.arches[i];
     if (G.x + G.r > a.x && G.x - G.r < a.x + a.w) {
       if (G.y - G.r < a.gapY - a.gapH / 2 || G.y + G.r > a.gapY + a.gapH / 2) {
-        fireflyGameOver(G); return;
+        arcadeDie(G, G.x, G.y, [G.glow, '#ffffff']); return;
       }
     }
   }
 }
 function fireflyDraw(G) {
   var ctx = G.ctx, W = G.W, H = G.H, i;
-  var bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#0d1626'); bg.addColorStop(1, '#101d12');
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(255,255,255,0.5)';
-  for (i = 0; i < 30; i++) {
-    ctx.fillRect((i * 89) % W, (i * 61) % H, 2, 2);
-  }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  arcadeBackdrop(ctx, W, H, G.bd, G.scroll, 'h');
   for (i = 0; i < G.arches.length; i++) {
     var a = G.arches[i];
     var topB = a.gapY - a.gapH / 2, botT = a.gapY + a.gapH / 2;
-    ctx.fillStyle = '#2f6b4f';
-    sproutRoundRect(ctx, a.x, -10, a.w, topB + 10, 10); ctx.fill();
-    sproutRoundRect(ctx, a.x, botT, a.w, H - botT + 10, 10); ctx.fill();
-    ctx.fillStyle = '#9fe0b8';
-    ctx.fillRect(a.x + 5, 0, 4, topB);
-    ctx.fillRect(a.x + 5, botT, 4, H - botT);
-    ctx.font = '16px serif';
-    ctx.fillText('🌿', a.x + a.w / 2, topB - 12);
-    ctx.fillText('🌿', a.x + a.w / 2, botT + 12);
+    drawArchPillar(ctx, G.bd, a.x, a.w, -12, topB, topB, false);
+    drawArchPillar(ctx, G.bd, a.x, a.w, botT, H + 12, botT, true);
   }
-  // firefly: glow + body
-  var gr = ctx.createRadialGradient(G.x, G.y, 2, G.x, G.y, 34);
-  gr.addColorStop(0, G.glow); gr.addColorStop(1, 'rgba(255,217,77,0)');
-  ctx.fillStyle = gr;
-  ctx.beginPath(); ctx.arc(G.x, G.y, 34, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff3b0';
-  ctx.beginPath(); ctx.arc(G.x, G.y, G.r, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#8a6a12';
-  ctx.beginPath(); ctx.arc(G.x - 4, G.y - 3, 2.4, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(G.x + 4, G.y - 3, 2.4, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  sproutRoundRect(ctx, 10, 10, 110, 34, 10); ctx.fill();
-  ctx.fillStyle = '#f4efe3'; ctx.font = '700 16px Nunito,sans-serif';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('✨ ' + G.score, 22, 28);
-  ctx.textAlign = 'right';
-  ctx.fillText('Best ' + Math.max(arcadeHigh('firefly'), G.score), W - 22, 28);
+  var tilt = G.hover ? 0 : Math.max(-0.5, Math.min(0.6, G.vy / 1300));
+  drawFirefly(ctx, G.x, G.y, G.r, G.glow, G.t, G.flapT, tilt);
+  if (G.hover && !G.countdown) {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '800 16px Nunito,sans-serif'; ctx.fillStyle = '#f4efe3';
+    ctx.globalAlpha = 0.6 + Math.sin(G.t * 4) * 0.3;
+    ctx.fillText('Tap to fly!', W / 2, H * 0.45 + 60);
+    ctx.globalAlpha = 1;
+  }
+  arcadeHud(G, '✨ ' + G.score, fmtNum(Math.max(arcadeHigh('firefly'), G.score)));
 }
 function fireflyGameOver(G) {
-  if (G.over) return;
-  G.over = true;
-  if (fireflyG === G) { arcadeCancel(fireflyG); fireflyG = null; }
-  var oldBest = arcadeHigh('firefly');
-  var isBest = setArcadeHigh('firefly', G.score);
-  var extra = arcadeUnlockLines([FIREFLY_GLOWS], oldBest, arcadeHigh('firefly'));
-  var over = el('firefly-over');
-  if (!over) return;
-  over.innerHTML = arcadeOverHtml('firefly', G.score, 'arches', isBest, extra);
-  over.hidden = false;
-  wireArcadeOver(over, startFireflyRun);
-  if (isBest) {
-    try { celebrate({ emoji: '✨', title: 'New best flight!', sub: fmtNum(G.score) + ' arches — alhamdulillah!' }); } catch (e) {}
-  }
-  arcadeRunEnd();
-  arcadeBreath(isBest);
+  arcadeFinish(G, 'arches', [FIREFLY_GLOWS],
+    { emoji: '✨', title: 'New best flight!', sub: fmtNum(G.score) + ' arches — alhamdulillah!' });
 }
 
-/* ---------------- VINE SNAKE (classic snake) ----------------
-   Swipe to steer, or tap left/right to turn. Guide the growing vine to water
-   drops without tangling. Speed rises with every drop. */
+/* ---------------- VINE SNAKE ----------------
+   Swipe to steer, or tap left/right to turn. Guide the growing vine to the
+   water drops without tangling. The walls are open (you wrap round) for the
+   first 5 drops; speed rises with every drop. */
+var VINE_OPEN_WALLS = 5;
 function vineDrop(G) {
   var free = [];
   for (var x = 0; x < G.N; x++) {
@@ -3770,108 +3768,105 @@ function vineTurn(G, side) {
 function vineTick(G) {
   if (G.queue.length) G.dir = G.queue.shift();
   var head = { x: G.snake[0].x + G.dir.x, y: G.snake[0].y + G.dir.y };
-  if (head.x < 0 || head.y < 0 || head.x >= G.N || head.y >= G.N) { vineGameOver(G); return; }
+  var cell = G.cell;
+  if (head.x < 0 || head.y < 0 || head.x >= G.N || head.y >= G.N) {
+    if (G.score < VINE_OPEN_WALLS) { head.x = (head.x + G.N) % G.N; head.y = (head.y + G.N) % G.N; }
+    else { arcadeDie(G, (G.snake[0].x + 0.5) * cell, (G.snake[0].y + 0.5) * cell, [G.color, '#ffffff']); return; }
+  }
   var grows = G.drop && head.x === G.drop.x && head.y === G.drop.y;
   var lim = G.snake.length - (grows ? 0 : 1);
   for (var i = 0; i < lim; i++) {
-    if (G.snake[i].x === head.x && G.snake[i].y === head.y) { vineGameOver(G); return; }
+    if (G.snake[i].x === head.x && G.snake[i].y === head.y) {
+      arcadeDie(G, (head.x + 0.5) * cell, (head.y + 0.5) * cell, [G.color, '#ffffff']); return;
+    }
   }
   G.snake.unshift(head);
   if (grows) {
     G.score++;
-    G.tick = Math.max(80, G.tick - 3);
+    G.tick = Math.max(80, G.tick - 4);
+    var dx = (G.drop.x + 0.5) * cell, dy = (G.drop.y + 0.5) * cell;
+    fxBurst(G, dx, dy, ['#5ab8f0', '#bfe6ff', '#ffffff'], 12, 120);
+    fxFloat(G, dx, dy - 16, '+1', '#bfe6ff');
+    if (G.score === VINE_OPEN_WALLS) fxFloat(G, G.W / 2, G.H / 2, 'The walls are closed now!', '#ffb38a');
+    try { sfx('score'); haptic(10); } catch (e) {}
     G.drop = vineDrop(G);
   } else {
     G.snake.pop();
   }
 }
+function vineStep(G, dt) {
+  G.t += dt;
+  G.acc += dt * 1000;
+  while (G.acc >= G.tick && !G.over && !G.dying) { G.acc -= G.tick; vineTick(G); }
+}
 function vineDraw(G) {
-  var ctx = G.ctx, W = G.W, H = G.H, cell = G.cell;
+  var ctx = G.ctx, W = G.W, H = G.H, cell = G.cell, bd = G.bd;
   var bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#12241a'); bg.addColorStop(1, '#0b100e');
+  bg.addColorStop(0, bd.bgTop); bg.addColorStop(1, bd.bgBot);
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-  ctx.lineWidth = 1;
-  for (var gLine = 1; gLine < G.N; gLine++) {
-    ctx.beginPath(); ctx.moveTo(gLine * cell, 0); ctx.lineTo(gLine * cell, H); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, gLine * cell); ctx.lineTo(W, gLine * cell); ctx.stroke();
+  for (var gx = 0; gx < G.N; gx++) { // soft checkerboard soil
+    for (var gy = 0; gy < G.N; gy++) {
+      if ((gx + gy) % 2) continue;
+      ctx.fillStyle = bd.grid;
+      ctx.fillRect(gx * cell, gy * cell, cell, cell);
+    }
   }
-  if (G.drop) {
-    ctx.font = Math.round(cell * 0.8) + 'px serif';
+  if (G.score < VINE_OPEN_WALLS) { // open walls: a dashed, glowing edge
+    ctx.save();
+    ctx.setLineDash([6, 6]); ctx.lineDashOffset = -G.t * 20;
+    ctx.strokeStyle = bd.accent; ctx.globalAlpha = 0.6; ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, W - 4, H - 4);
+    ctx.restore();
+  } else {
+    ctx.strokeStyle = bd.pillar; ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, W - 4, H - 4);
+  }
+  if (G.drop) drawWaterDrop(ctx, (G.drop.x + 0.5) * cell, (G.drop.y + 0.5) * cell, cell * 1.05, G.t);
+  drawVine(ctx, G, G.t);
+  arcadeHud(G, '💧 ' + G.score, fmtNum(Math.max(arcadeHigh('vine'), G.score)));
+  if (G.score < VINE_OPEN_WALLS) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('💧', (G.drop.x + 0.5) * cell, (G.drop.y + 0.5) * cell);
+    ctx.font = '700 12px Nunito,sans-serif'; ctx.fillStyle = 'rgba(244,239,227,0.75)';
+    var left = VINE_OPEN_WALLS - G.score;
+    ctx.fillText('Walls open for ' + left + ' more drop' + (left === 1 ? '' : 's'), W / 2, H - 14);
   }
-  for (var i = G.snake.length - 1; i >= 0; i--) {
-    var s = G.snake[i];
-    ctx.fillStyle = i === 0 ? G.color : G.color;
-    ctx.globalAlpha = i === 0 ? 1 : 0.92;
-    sproutRoundRect(ctx, s.x * cell + 1.5, s.y * cell + 1.5, cell - 3, cell - 3, 5);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  var hx = (G.snake[0].x + 0.5) * cell, hy = (G.snake[0].y + 0.5) * cell;
-  ctx.fillStyle = '#0b100e';
-  var ex = G.dir.x * 3, ey = G.dir.y * 3;
-  ctx.beginPath(); ctx.arc(hx - 4 + ex, hy - 3 + ey, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(hx + 4 + ex, hy - 3 + ey, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  sproutRoundRect(ctx, 10, 10, 110, 34, 10); ctx.fill();
-  ctx.fillStyle = '#f4efe3'; ctx.font = '700 16px Nunito,sans-serif';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('💧 ' + G.score, 22, 28);
-  ctx.textAlign = 'right';
-  ctx.fillText('Best ' + Math.max(arcadeHigh('vine'), G.score), G.W - 22, 28);
 }
 function vineGameOver(G) {
-  if (G.over) return;
-  G.over = true;
-  if (vineG === G) { arcadeCancel(vineG); vineG = null; }
-  var oldBest = arcadeHigh('vine');
-  var isBest = setArcadeHigh('vine', G.score);
-  var extra = arcadeUnlockLines([VINE_COLORS], oldBest, arcadeHigh('vine'));
-  var over = el('vine-over');
-  if (!over) return;
-  over.innerHTML = arcadeOverHtml('vine', G.score, 'drops', isBest, extra);
-  over.hidden = false;
-  wireArcadeOver(over, startVineRun);
-  if (isBest) {
-    try { celebrate({ emoji: '🌿', title: 'New best vine!', sub: fmtNum(G.score) + ' drops — alhamdulillah!' }); } catch (e) {}
-  }
-  arcadeRunEnd();
-  arcadeBreath(isBest);
+  arcadeFinish(G, 'drops', [VINE_COLORS],
+    { emoji: '🌿', title: 'New best vine!', sub: fmtNum(G.score) + ' drops — alhamdulillah!' });
 }
-function startVineRun() {
-  var attempt = arcadeStartDeduct('vine');
-  if (!attempt) return;
+function startVineRun(practice) {
+  practice = practice === true;
+  var attempt = practice ? 0 : arcadeStartDeduct('vine');
+  if (!practice && !attempt) return;
   var wrap = el('vine-wrap');
   if (wrap) wrap.hidden = false;
   var side = (wrap && wrap.clientWidth) || 340;
   var setup = arcadeCanvas('vine-wrap', 'vine-canvas', side);
   if (!setup) return;
   stopArcade();
-  arcadeCommitStart('vine');
+  if (!practice) arcadeCommitStart('vine');
   arcadeShowRun('vine-wrap', 'vine-over', 'vine-start-card');
   var canvas = setup.canvas;
   var N = 17, cell = setup.W / N;
   var G = {
-    ctx: setup.ctx, W: setup.W, H: setup.W, N: N, cell: cell,
-    rng: sproutRng(attempt * 224737 + 11),
+    ctx: setup.ctx, W: setup.W, H: setup.W, N: N, cell: cell, practice: practice,
+    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 224737 + 11),
     snake: [{ x: 4, y: 8 }, { x: 3, y: 8 }, { x: 2, y: 8 }], // left-of-center, moving right: full runway before the far wall
-    dir: { x: 1, y: 0 }, queue: [], drop: null,
-    score: 0, acc: 0, tick: 175, over: false, raf: 0,
+    dir: { x: 1, y: 0 }, queue: [], drop: null, t: 0,
+    score: 0, acc: 0, tick: 220, over: false, raf: 0, bd: arcadeSkin(),
     color: colorOptById(VINE_COLORS, S.vineColor).color || '#4caf50',
     pdown: null
   };
   G.drop = vineDrop(G);
   vineG = G;
-  G.countdown = true; // input + loop wait for the 3-2-1
   canvas.onpointerdown = function (e) {
-    if (G.countdown) return;
-    G.pdown = { x: e.clientX, y: e.clientY };
     if (e.preventDefault) e.preventDefault();
+    if (G.countdown || G.paused) return;
+    G.pdown = { x: e.clientX, y: e.clientY };
   };
   canvas.onpointerup = function (e) {
-    if (!G.pdown || vineG !== G || G.over) { G.pdown = null; return; }
+    if (!G.pdown || vineG !== G || G.over || G.dying) { G.pdown = null; return; }
     var dx = e.clientX - G.pdown.x, dy = e.clientY - G.pdown.y;
     G.pdown = null;
     if (Math.hypot(dx, dy) < 24) {
@@ -3887,23 +3882,15 @@ function startVineRun() {
     }
     if (e.preventDefault) e.preventDefault();
   };
-  arcadeCountdown('vine-over', function () {
-    if (!vineG || vineG !== G || G.over) return;
-    G.countdown = false;
-    arcadeRunBegin('vine'); // the clock starts at Go
-    G.last = nowMs();
-    (function kick() {
-      if (!vineG || vineG !== G || G.over) return;
-      var t = nowMs(), dt = t - G.last;
-      G.last = t;
-      if (dt > 250) dt = 250;
-      if (dt < 0) dt = 0;
-      G.acc += dt;
-      while (G.acc >= G.tick && !G.over) { G.acc -= G.tick; vineTick(G); }
-      vineDraw(G);
-      if (!G.over) G.raf = requestAnimationFrame(kick);
-    })();
-  });
+  G.onKey = function (k, down) {
+    if (!down) return;
+    if (k === 'ArrowUp' || k === 'w' || k === 'W') vineQueueDir(G, { x: 0, y: -1 });
+    else if (k === 'ArrowDown' || k === 's' || k === 'S') vineQueueDir(G, { x: 0, y: 1 });
+    else if (k === 'ArrowLeft' || k === 'a' || k === 'A') vineQueueDir(G, { x: -1, y: 0 });
+    else if (k === 'ArrowRight' || k === 'd' || k === 'D') vineQueueDir(G, { x: 1, y: 0 });
+  };
+  arcadeBoot(G, { gameId: 'vine', live: function () { return vineG === G; },
+    step: vineStep, draw: vineDraw, finish: function () { vineGameOver(G); } });
 }
 
 /* ---------------- ARCADE screens ---------------- */
@@ -3916,6 +3903,10 @@ function renderGame() {
   else if (arcadeScreen === 'firefly') renderFireflyScreen(sec);
   else if (arcadeScreen === 'vine') renderVineScreen(sec);
   else renderArcadeMenu(sec);
+  var warm = sec.querySelectorAll('[data-practice-run]');
+  for (var w = 0; w < warm.length; w++) {
+    (function (b) { b.addEventListener('click', function () { arcadeStarter(b.getAttribute('data-practice-run'))(true); }); })(warm[w]);
+  }
 }
 
 function renderArcadeMenu(sec) {
@@ -3923,7 +3914,7 @@ function renderArcadeMenu(sec) {
     '<span class="kicker k-sage">Skill games · no luck, just you</span>' +
     '<h1 class="giant">Arcade</h1>' +
     '<p class="lede">Spend the coins you earned from your adhkar, plus your arcade time. Each attempt costs ' +
-    GAME_COST + ' coins and needs time on the clock — every 10 dhikr in Practice earns 1:00.</p>';
+    GAME_COST + ' coins and needs time on the clock — every 10 dhikr in Practice earns 1:00. Every game also has a free 30-second warm-up.</p>';
   html += arcadeBalanceCard();
   html += '<div class="arcade-grid">';
   for (var i = 0; i < ARCADE_GAMES.length; i++) {
@@ -3973,7 +3964,7 @@ function renderSproutScreen(sec) {
   var html = arcadeBackBtn() +
     '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
     '<h1 class="giant">' + esc(skin.name) + '</h1>' +
-    '<p class="lede">Sprout bounces on his own — press and slide your finger anywhere in the play area to steer. ' +
+    '<p class="lede">Your companion bounces on its own — press and slide left or right to steer. ' +
     'Quick-tap for one bonus jump per bounce. Watch for moving and breakable platforms, springs, and jetpacks!</p>';
   html += arcadeBalanceCard();
   html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best climb</span>' +
@@ -4000,8 +3991,8 @@ function renderFlipScreen(sec) {
   var html = arcadeBackBtn() +
     '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
     '<h1 class="giant">🌀 Flip Runner</h1>' +
-    '<p class="lede">Your runner sprints on his own — <b>tap anywhere to flip gravity</b> and run on the ceiling. ' +
-    'Dodge gaps and spikes. New shirt, shoe, and hat styles unlock every 1,000 m of best distance.</p>';
+    '<p class="lede">Your runner sprints on their own — <b>tap anywhere to flip gravity</b> and run on the ceiling. ' +
+    'Only one side has a gap at a time, so a flip always saves you. Spikes appear from 200 m. New shirt, shoe, and hat styles unlock every 1,000 m of best distance.</p>';
   html += arcadeBalanceCard();
   html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best run</span>' +
     '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' m</div></div></div></div>';
@@ -4057,7 +4048,7 @@ function renderVineScreen(sec) {
     '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
     '<h1 class="giant">🌿 Vine Snake</h1>' +
     '<p class="lede"><b>Swipe to steer</b>, or tap the left/right side to turn. Guide your growing vine to the water drops ' +
-    'without tangling yourself — every drop speeds you up. New vine colors unlock at score milestones.</p>';
+    'without tangling yourself — the walls stay open for your first 5 drops, and every drop speeds you up. New vine colors unlock at score milestones.</p>';
   html += arcadeBalanceCard();
   html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best vine</span>' +
     '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' drops</div></div></div></div>';

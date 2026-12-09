@@ -1114,3 +1114,23 @@ details.home-more[open] > summary { margin-bottom: 10px; }
 .road-node.next { border-style: dashed; border-color: var(--sage); }
 .road-mystery { width: 54px; height: 54px; margin-bottom: 12px; border-radius: 50%; display: grid; place-items: center;
   border: 2px dashed var(--border); color: var(--sage); font-size: 1.5rem; font-weight: 900; }
+
+/* ---- arcade layer (js/arcade-fx.js) ---- */
+.arcade-pause { position: absolute; top: 16px; right: 16px; z-index: 4; width: 44px; height: 44px; border-radius: 12px;
+  border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.42); color: #f4efe3; display: grid; place-items: center; cursor: pointer; }
+.arcade-pause:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.sprout-over:not([hidden]) ~ .arcade-pause { display: none; }
+.btn-warmup { display: block; margin: 10px auto 0; }
+.sprout-result.howto p { max-width: 300px; margin: 6px auto; }
+.howto-keys { font-size: .82rem; }
+.howto-svg { display: block; margin: 0 auto 4px; overflow: visible; }
+.howto-hand { transform-box: view-box; transform-origin: 50px 40px; }
+.howto-tap .howto-hand { animation: howtoTap 1.1s ease-in-out infinite; }
+.howto-tap .howto-ring { transform-box: fill-box; transform-origin: center; animation: howtoRing 1.1s ease-out infinite; }
+.howto-drag .howto-hand { animation: howtoDrag 1.8s ease-in-out infinite; }
+.howto-swipe .howto-hand { animation: howtoSwipe 1.4s ease-in-out infinite; }
+@keyframes howtoTap { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(5px) scale(.96); } }
+@keyframes howtoRing { 0%, 35% { opacity: 0; transform: scale(.4); } 45% { opacity: 1; } 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes howtoDrag { 0%, 100% { transform: translateX(-22px); } 50% { transform: translateX(22px); } }
+@keyframes howtoSwipe { 0% { transform: translateX(-24px); opacity: 0; } 20% { opacity: 1; } 80% { transform: translateX(24px); opacity: 1; } 100% { transform: translateX(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .howto-hand, .howto-ring { animation: none !important; } }

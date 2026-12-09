@@ -286,7 +286,7 @@ function buddySvg(o) {
       '<stop offset=".6" stop-color="#ffd75e" stop-opacity=".18"/><stop offset="1" stop-color="#ffd75e" stop-opacity="0"/></radialGradient></defs>' +
       '<circle class="bsvg-halo" cx="100" cy="40" r="92" fill="url(#bsvgGoldGlow)"/>';
   }
-  out += '<g class="bsvg-ground">' + bsvgGround(o.theme) + '</g>';
+  if (o.ground !== false) out += '<g class="bsvg-ground">' + bsvgGround(o.theme) + '</g>';
   out += '<g class="bsvg-plant">' + bsvgPlant(stage, sub, mood === 'sad') + '</g>';
   out += '<g class="bsvg-body">' + bsvgBody(stage, stage === 10) + (o.silhouette ? '' : bsvgFace(mood)) + '</g>';
   if (o.hat && !o.silhouette) out += bsvgHat(o.hat);
