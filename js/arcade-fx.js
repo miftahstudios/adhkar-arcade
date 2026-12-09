@@ -1,120 +1,12 @@
 /* Adhkar Arcade — shared arcade layer used by every game:
    the run loop with pause, free warm-ups, how-to cards, keyboard controls,
-   effects (particles, shake, flash, floating text), themed backdrops and the
-   drawn sprites. Loaded before app.js; everything runs only when called. */
+   effects (particles, shake, flash, floating text) and the drawn sprites.
+   World scenery lives in js/arcade-art.js and each game file. Loaded before app.js; everything runs only when called. */
 'use strict';
 
 var ARCADE_PRACTICE_SECS = 30;
-
-/* ---------------- theme palettes ---------------- */
-function arcadeSkin() {
-  var t = (typeof currentTheme === 'function') ? currentTheme() : 'garden';
-  if (t === 'highway') return { theme: t, bgTop: '#182236', bgBot: '#0a0e16', far: '#1d2840', near: '#25324c', light: '#ffd23f',
-    pillar: '#2a3650', pillarEdge: '#ffd23f', accent: '#ffd23f', star: 'rgba(255,255,255,0.45)', grid: 'rgba(255,210,63,0.06)' };
-  if (t === 'mine') return { theme: t, bgTop: '#2b1f12', bgBot: '#0f0b07', far: '#352616', near: '#45321d', light: '#7fe0ff',
-    pillar: '#6b4e2e', pillarEdge: '#ffcf6e', accent: '#7fe0ff', star: 'rgba(255,207,110,0.35)', grid: 'rgba(255,207,110,0.05)' };
-  return { theme: 'garden', bgTop: '#0d1626', bgBot: '#101d12', far: '#152c1d', near: '#1b3a25', light: '#fff3b0',
-    pillar: '#2f6b4f', pillarEdge: '#9fe0b8', accent: '#9fe0b8', star: 'rgba(255,255,255,0.5)', grid: 'rgba(255,255,255,0.04)' };
-}
-function arcadeHash(i) { var x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
-
-/* ---------------- backdrops (parallax) ----------------
-   mode 'h': world scrolls sideways by `scroll` px; mode 'v': upwards by `scroll` */
-function arcadeBackdrop(ctx, W, H, skin, scroll, mode) {
-  var bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, skin.bgTop); bg.addColorStop(1, skin.bgBot);
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  var i;
-  ctx.fillStyle = skin.star;
-  for (i = 0; i < 28; i++) {
-    var sx = (i * 97) % W, sy = (i * 61) % H;
-    if (mode === 'h') sx = ((sx - scroll * 0.05) % W + W) % W;
-    else sy = ((sy - scroll * 0.08) % H + H) % H;
-    ctx.fillRect(sx, sy, i % 4 === 0 ? 2.5 : 1.6, i % 4 === 0 ? 2.5 : 1.6);
-  }
-  if (mode === 'h') {
-    arcadeLayerH(ctx, W, H, skin, scroll * 0.18, 150, H * 0.78, skin.far, 'far', 3);
-    arcadeLayerH(ctx, W, H, skin, scroll * 0.4, 110, H * 0.88, skin.near, 'near', 9);
-  } else {
-    arcadeLayerV(ctx, W, H, skin, scroll * 0.35);
-  }
-}
-function arcadeLayerH(ctx, W, H, skin, scroll, spacing, baseY, color, depth, seed) {
-  var first = Math.floor(scroll / spacing), off = scroll - first * spacing;
-  ctx.fillStyle = color;
-  ctx.fillRect(0, baseY, W, H - baseY);
-  for (var i = -1; i <= Math.ceil(W / spacing) + 1; i++) {
-    var r = arcadeHash(first + i + seed * 1000), x = i * spacing - off;
-    ctx.fillStyle = color;
-    if (skin.theme === 'highway') {
-      if (depth === 'far') {
-        var bw = spacing * (0.45 + r * 0.3), bh = 50 + r * 110;
-        ctx.fillRect(x, baseY - bh, bw, bh);
-        ctx.fillStyle = 'rgba(255,210,63,0.22)';
-        for (var wy = baseY - bh + 10; wy < baseY - 8; wy += 14) {
-          for (var wx = x + 6; wx < x + bw - 6; wx += 12) { if (arcadeHash(wx * 3 + wy) > 0.45) ctx.fillRect(wx, wy, 4, 5); }
-        }
-      } else {
-        ctx.fillRect(x + spacing * 0.5, baseY - 70, 4, 70);
-        ctx.fillRect(x + spacing * 0.5 - 10, baseY - 70, 22, 4);
-        ctx.fillStyle = 'rgba(255,210,63,0.35)';
-        ctx.beginPath(); ctx.arc(x + spacing * 0.5 + 10, baseY - 64, 4, 0, Math.PI * 2); ctx.fill();
-      }
-    } else if (skin.theme === 'mine') {
-      ctx.beginPath();
-      ctx.moveTo(x, baseY);
-      ctx.lineTo(x + spacing * 0.3, baseY - 30 - r * 60);
-      ctx.lineTo(x + spacing * 0.55, baseY - 14 - r * 30);
-      ctx.lineTo(x + spacing * 0.8, baseY - 40 - r * 50);
-      ctx.lineTo(x + spacing * 1.1, baseY);
-      ctx.closePath(); ctx.fill();
-      if (depth === 'far') { // stalactites from the roof
-        ctx.beginPath();
-        ctx.moveTo(x, 0); ctx.lineTo(x + spacing * 0.2, 18 + r * 40); ctx.lineTo(x + spacing * 0.4, 0);
-        ctx.closePath(); ctx.fill();
-      } else if (r > 0.6) {
-        ctx.fillStyle = 'rgba(127,224,255,0.35)';
-        ctx.beginPath(); ctx.moveTo(x + 40, baseY - 6); ctx.lineTo(x + 46, baseY - 20); ctx.lineTo(x + 52, baseY - 6); ctx.closePath(); ctx.fill();
-      }
-    } else {
-      if (depth === 'far') {
-        ctx.beginPath();
-        ctx.ellipse(x + spacing / 2, baseY + 6, spacing * 0.8, 34 + r * 46, 0, Math.PI, 0);
-        ctx.fill();
-      } else {
-        var tx = x + spacing * 0.5, th = 30 + r * 34;
-        ctx.fillRect(tx - 3, baseY - th, 6, th);
-        ctx.beginPath(); ctx.arc(tx, baseY - th, 14 + r * 8, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(tx - 11, baseY - th + 8, 10 + r * 5, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(tx + 11, baseY - th + 7, 10 + r * 5, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-  }
-}
-/* vertical climber: theme shapes drifting down the side walls */
-function arcadeLayerV(ctx, W, H, skin, scroll) {
-  var spacing = 120, first = Math.floor(-scroll / spacing), off = -scroll - first * spacing;
-  for (var i = -1; i <= Math.ceil(H / spacing) + 1; i++) {
-    var r = arcadeHash(first + i), y = i * spacing - off, side = (first + i) % 2 ? 0 : W;
-    var dir = side ? -1 : 1;
-    ctx.fillStyle = skin.far;
-    if (skin.theme === 'highway') {
-      ctx.fillRect(side ? W - 18 : 0, y, 18, spacing * 0.7);
-      ctx.fillStyle = 'rgba(255,210,63,0.25)';
-      ctx.fillRect(side ? W - 12 : 6, y + 10, 6, 10);
-    } else if (skin.theme === 'mine') {
-      ctx.beginPath();
-      ctx.moveTo(side, y); ctx.lineTo(side + dir * (18 + r * 30), y + spacing * 0.4); ctx.lineTo(side, y + spacing * 0.8);
-      ctx.closePath(); ctx.fill();
-    } else {
-      ctx.strokeStyle = skin.near; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(side, y); ctx.quadraticCurveTo(side + dir * 26, y + spacing * 0.5, side, y + spacing); ctx.stroke();
-      ctx.fillStyle = skin.near;
-      ctx.beginPath(); ctx.ellipse(side + dir * 16, y + spacing * 0.35, 9, 5, dir * 0.6, 0, Math.PI * 2); ctx.fill();
-      if (r > 0.5) { ctx.beginPath(); ctx.ellipse(side + dir * 14, y + spacing * 0.7, 8, 4.5, -dir * 0.6, 0, Math.PI * 2); ctx.fill(); }
-    }
-  }
-}
+function arcadePracticeSecs(id) { var d = arcadeGameDef(id); return (d && d.practiceSecs) || ARCADE_PRACTICE_SECS; }
+function arcadeWarmLabel(id) { var s = arcadePracticeSecs(id); return s >= 90 ? Math.round(s / 60) + ' min' : s + ' s'; }
 
 /* ---------------- effects ---------------- */
 function fxInit(G) { G.fx = { parts: [], floats: [], shake: 0, flash: 0 }; }
@@ -192,10 +84,11 @@ if (typeof SFX_NOTES === 'object') {
 
 /* ---------------- run lifecycle ---------------- */
 function arcadeCurrent() {
-  return (typeof sproutG !== 'undefined' && sproutG) || flipG || fireflyG || vineG || null;
+  return (typeof arcadeActive !== 'undefined' && arcadeActive) || null;
 }
 function arcadeStarter(id) {
-  return { sprout: startSproutRun, flip: startFlipRun, firefly: startFireflyRun, vine: startVineRun }[id];
+  var def = arcadeGameDef(id);
+  return def ? def.start : function () {};
 }
 /* the shared start: effects, first frame, pause button, how-to, countdown, loop.
    o: {gameId, live(), step(G,dt), draw(G), finish()} */
@@ -204,7 +97,7 @@ function arcadeBoot(G, o) {
   G.overId = o.gameId + '-over';
   G.wrapId = o.gameId + '-wrap';
   G.finish = o.finish;
-  G.practiceLeft = ARCADE_PRACTICE_SECS;
+  G.practiceLeft = arcadePracticeSecs(o.gameId); // puzzles get a longer warm-up
   G.countdown = true;
   G.paused = false;
   G.dying = 0;
@@ -231,6 +124,7 @@ function arcadeBoot(G, o) {
       fxUpdate(G, dt); paint();
       if (G.dying <= 0) { G.dying = 0; G.finish(); return; }
     } else {
+      G.clock = (G.clock || 0) + dt; // scenery animation clock for every world
       o.step(G, dt);
       if (!o.live() || G.over) return;
       if (G.practice && !G.dying) {
@@ -268,10 +162,7 @@ function arcadeFinish(G, unit, lists, cele) {
   G.over = true;
   G.dying = 0;
   if (G.raf) { try { cancelAnimationFrame(G.raf); } catch (e) {} G.raf = 0; }
-  if (sproutG === G) sproutG = null;
-  if (flipG === G) flipG = null;
-  if (fireflyG === G) fireflyG = null;
-  if (vineG === G) vineG = null;
+  if (arcadeActive === G) arcadeActive = null;
   var gameId = G.gameId, startFn = arcadeStarter(gameId);
   var over = el(G.overId);
   if (!over) return;
@@ -359,13 +250,13 @@ function arcadeGestureSvg(kind) {
   return '<svg class="howto-svg howto-' + kind + '" viewBox="0 0 100 74" width="120" height="89" aria-hidden="true">' + marks + hand + '</svg>';
 }
 function arcadeIntro(G, begin) {
-  var id = G.gameId, h = ARCADE_HOWTO[id];
+  var id = G.gameId, h = (arcadeGameDef(id) || {}).howto || ARCADE_HOWTO[id];
   if (!S.flow.howto || typeof S.flow.howto !== 'object') S.flow.howto = {};
   if (!h || (S.flow.howto[id] && !G.practice)) { arcadeCountdown(G.overId, begin); return; }
   var over = el(G.overId);
   if (!over) { begin(); return; }
   over.innerHTML = '<div class="sprout-result howto">' + arcadeGestureSvg(h.gesture) +
-    '<h2>' + (G.practice ? 'Free warm-up · ' + ARCADE_PRACTICE_SECS + ' s' : 'How to play') + '</h2>' +
+    '<h2>' + (G.practice ? 'Free warm-up · ' + arcadeWarmLabel(id) : 'How to play') + '</h2>' +
     '<p>' + esc(h.line) + '</p><p class="muted howto-keys">Keyboard: ' + esc(h.keys) + ' · P pauses</p>' +
     '<button class="btn-gold" data-go-run>' + (G.practice ? 'Start warm-up' : 'Let\'s go!') + '</button></div>';
   over.hidden = false;
@@ -454,41 +345,6 @@ function drawFirefly(ctx, x, y, r, glow, t, flap, tilt) {
   ctx.restore();
 }
 /* an arch half: from y0 to y1, with the theme's cap at the gap edge (capY) */
-function drawArchPillar(ctx, skin, x, w, y0, y1, capY, capDown) {
-  if (y1 - y0 < 1) return;
-  ctx.fillStyle = skin.pillar;
-  sproutRoundRect(ctx, x, y0, w, y1 - y0, 10); ctx.fill();
-  var i;
-  if (skin.theme === 'highway') {
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    ctx.fillRect(x + w * 0.62, y0, w * 0.16, y1 - y0);
-    var cy = capDown ? capY : capY - 18;
-    ctx.save(); ctx.beginPath(); ctx.rect(x - 4, cy, w + 8, 18); ctx.clip();
-    ctx.fillStyle = '#ffd23f'; ctx.fillRect(x - 4, cy, w + 8, 18);
-    ctx.fillStyle = '#1a1f2b';
-    for (i = -2; i < 6; i++) { ctx.beginPath(); ctx.moveTo(x + i * 16, cy + 18); ctx.lineTo(x + i * 16 + 8, cy + 18); ctx.lineTo(x + i * 16 + 26, cy); ctx.lineTo(x + i * 16 + 18, cy); ctx.closePath(); ctx.fill(); }
-    ctx.restore();
-  } else if (skin.theme === 'mine') {
-    ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    for (i = y0 + 14; i < y1 - 10; i += 26) { ctx.beginPath(); ctx.arc(x + 14 + (i % 3) * 8, i, 5, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = '#7fe0ff'; ctx.strokeStyle = '#2a6c86'; ctx.lineWidth = 2;
-    var cy2 = capDown ? capY + 2 : capY - 2, d = capDown ? 1 : -1;
-    ctx.beginPath(); ctx.moveTo(x + w * 0.3, cy2); ctx.lineTo(x + w * 0.38, cy2 + d * 16); ctx.lineTo(x + w * 0.46, cy2); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x + w * 0.56, cy2); ctx.lineTo(x + w * 0.66, cy2 + d * 11); ctx.lineTo(x + w * 0.74, cy2); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else {
-    ctx.fillStyle = skin.pillarEdge;
-    ctx.fillRect(x + 6, y0, 4, y1 - y0);
-    ctx.fillStyle = '#3f8a5f';
-    for (i = y0 + 18; i < y1 - 8; i += 30) {
-      ctx.beginPath(); ctx.ellipse(x + w - 4, i, 9, 5, -0.5, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(x + 4, i + 15, 9, 5, 0.5, 0, Math.PI * 2); ctx.fill();
-    }
-    var fy = capDown ? capY + 6 : capY - 6; // a flower at the lip
-    ctx.fillStyle = '#f7b6d2';
-    for (i = 0; i < 5; i++) { var a = i * 1.2566; ctx.beginPath(); ctx.arc(x + w / 2 + Math.cos(a) * 6, fy + Math.sin(a) * 6, 4.5, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = '#ffd94d'; ctx.beginPath(); ctx.arc(x + w / 2, fy, 3.5, 0, Math.PI * 2); ctx.fill();
-  }
-}
 function drawWaterDrop(ctx, x, y, s, t) {
   y += Math.sin(t * 4) * s * 0.08;
   ctx.fillStyle = 'rgba(127,200,255,0.25)';
@@ -518,7 +374,7 @@ function drawVine(ctx, G, t) {
   function cy(p) { return (p.y + 0.5) * cell; }
   function adjacent(p, q) { return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) === 1; }
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  [[dark, cell * 0.62], [col, cell * 0.46]].forEach(function (pass) {
+  [[(typeof ART !== 'undefined' ? ART.ink : '#2b3a26'), cell * 0.74], [dark, cell * 0.62], [col, cell * 0.46]].forEach(function (pass) {
     ctx.strokeStyle = pass[0]; ctx.lineWidth = pass[1];
     ctx.beginPath();
     ctx.moveTo(cx(sn[0]), cy(sn[0]));

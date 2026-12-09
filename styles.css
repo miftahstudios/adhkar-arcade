@@ -734,6 +734,17 @@ body[data-theme="mine"].amb-night     { background: #080604; }
 .arcade-best b { color: var(--gold); font-weight: 900; }
 .arcade-card .btn-gold { width: 100%; margin-top: 4px; }
 .arcade-char-img { display: block; margin: 0 auto; image-rendering: auto; }
+.arcade-thumb { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; border: 2px solid rgba(43,58,38,.55); box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+.home-arcade .arcade-thumb { border-radius: 10px; }
+.arcade-shelf { margin-top: 18px; }
+.brick-tools { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 10px 0 2px; }
+.brick-tools[hidden] { display: none; }
+.bd-pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 10px 0 2px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.bd-pad[hidden] { display: none; }
+.bd-pad .btn-ghost { min-height: 56px; font-size: 1.5rem; font-weight: 900; padding: 0; }
+.brick-tools .btn-ghost { min-height: 44px; padding-left: 14px; padding-right: 14px; flex: 1 1 0; white-space: nowrap; }
+.arcade-shelf-title { font-size: 1.15rem; margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.arcade-shelf-title small { font-size: .78rem; font-weight: 600; color: var(--muted, #b9b2a0); }
 
 /* home-page arcade picker */
 .home-arcade .arcade-grid { margin-top: 12px; }

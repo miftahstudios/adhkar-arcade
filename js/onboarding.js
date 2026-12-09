@@ -222,9 +222,9 @@ function refreshArcadeOver() {
   if (!again || !again.disabled) return;
   if ((Number(S.credits) || 0) >= GAME_COST && (Number(S.arcadeTime) || 0) > 0) {
     var gameId = again.getAttribute('data-again');
-    var fn = { sprout: startSproutRun, flip: startFlipRun, firefly: startFireflyRun, vine: startVineRun }[gameId];
+    var fn = arcadeStarter(gameId);
     again.disabled = false;
     again.textContent = 'Play again · ' + GAME_COST + ' 🪙';
-    if (fn) again.addEventListener('click', fn);
+    again.addEventListener('click', function () { fn(false); });
   }
 }

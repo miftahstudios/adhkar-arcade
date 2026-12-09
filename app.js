@@ -338,19 +338,24 @@ function migrateChecklistKeys() {
 
 /* ---------------- ADHKAR ARCADE constants ---------------- */
 var GAME_COST = 5;
-var ARCADE_GAMES = [
-  { id: 'sprout', name: 'Sprout Climb', emoji: '🌱', img: 'char-sprout.png', tag: 'Climb, double-jump & power up' },
-  { id: 'flip', name: 'Flip Runner', emoji: '🌀', img: 'char-flip.png', tag: 'Flip, dodge & unlock gear' },
-  { id: 'firefly', name: 'Firefly Flight', emoji: '✨', tag: 'Flap through narrowing arches' },
-  { id: 'vine', name: 'Vine Snake', emoji: '🌿', tag: 'Grow, turn & chase water' }
-];
+/* The arcade's game registry. Each game file in js/games/ calls arcadeRegister
+   with { id, name, emoji, tag, group ('action'|'calm'), unit, bestLabel, title(),
+   lede, ready(), wardrobe: [{ title, list, get(), set(id) }], start(practice),
+   howto?, extraHtml? }. Files load after app.js and register in menu order. */
+var ARCADE_GAMES = [];
+function arcadeRegister(def) {
+  for (var i = 0; i < ARCADE_GAMES.length; i++) if (ARCADE_GAMES[i].id === def.id) { ARCADE_GAMES[i] = def; return; }
+  ARCADE_GAMES.push(def);
+}
 function arcadeGameDef(id) {
   for (var i = 0; i < ARCADE_GAMES.length; i++) if (ARCADE_GAMES[i].id === id) return ARCADE_GAMES[i];
-  return ARCADE_GAMES[0];
+  return null;
 }
 /* character art for game cards/start cards; falls back to the emoji */
 function arcadeIconHtml(gm, px) {
   var s = Number(px) || 56;
+  var th = (typeof arcadeThumb === 'function') ? arcadeThumb(gm) : null;
+  if (th) return '<img class="arcade-thumb" src="' + th + '" alt="" width="320" height="180">';
   if (gm && gm.img) return '<img class="arcade-char-img" src="' + esc(gm.img) + '" alt="" style="height:' + s + 'px;width:auto">';
   return '<div style="font-size:' + Math.round(s * 0.6) + 'px;line-height:1">' + (gm ? gm.emoji : '🎮') + '</div>';
 }
@@ -662,13 +667,16 @@ var S = {
   flipCustom: safeGet('dg_flip_custom', null),       // {shirt,shoes,hat} ids
   fireflyGlow: safeGet('dg_firefly_glow', 'fg-gold'),
   vineColor: safeGet('dg_vine_color', 'vc-green'),
+  bloomPot: safeGet('dg_bloom_pot', 'bp-terracotta'),
+  brick: safeGet('dg_brick', { next: 0, stars: {} }),
+  brickCrate: safeGet('dg_brick_crate', 'cr-pine'),
+  bdPacket: safeGet('dg_bd_packet', 'pk-plain'),
   rhythmLevel: safeGet('dg_rhythm_level', 'beginner'), // checklist level id (new players start at beginner)
   audioListened: safeGet('dg_audio_listened_v2', {}),   // {YYYY-MM-DD:{itemId:1}} — relocks daily
   prayerCache: safeGet('dg_prayer_cache', null),      // {date,lat,lon,fajr,maghrib} ISO strings
   arcadeTime: (function () { var t = safeGet('dg_arcade_time', 0); return (typeof t === 'number' && t >= 0) ? Math.floor(t) : 0; })(),
   buddy: safeGet('dg_buddy', null),                       // companion state (normalized below)
   bloomHigh: (function () { var h = safeGet('dg_bloom_high', 0); return (typeof h === 'number' && h >= 0) ? Math.floor(h) : 0; })(),
-  bloomAttempts: (function () { var n = safeGet('dg_bloom_attempts', 0); return (typeof n === 'number' && n >= 0) ? Math.floor(n) : 0; })(),
   /* new-player flow: welcome done, starter coins given, first post-game
      breath seen, earning sheet seen, early keepsakes, dhikr coins per day */
   flow: safeGet('dg_flow', null)
@@ -696,6 +704,8 @@ if (!S.flow || typeof S.flow !== 'object' || Array.isArray(S.flow)) {
 }
 if (!S.flow.keepsakes || typeof S.flow.keepsakes !== 'object') S.flow.keepsakes = {};
 if (!S.flow.howto || typeof S.flow.howto !== 'object') S.flow.howto = {};
+/* Bloom Tender moved into the arcade (v32): its old best carries over */
+if (S.bloomHigh > (Number((S.arcadeHigh || {}).bloom) || 0)) { S.arcadeHigh = S.arcadeHigh || {}; S.arcadeHigh.bloom = S.bloomHigh; }
 if (!S.flow.dhikrCoins || typeof S.flow.dhikrCoins !== 'object' || Array.isArray(S.flow.dhikrCoins)) S.flow.dhikrCoins = {};
 if (!S.audioListened || typeof S.audioListened !== 'object' || Array.isArray(S.audioListened)) S.audioListened = {};
 
@@ -724,13 +734,15 @@ function saveState() {
   safeSet('dg_flip_custom', S.flipCustom);
   safeSet('dg_firefly_glow', S.fireflyGlow);
   safeSet('dg_vine_color', S.vineColor);
+  safeSet('dg_bloom_pot', S.bloomPot);
+  safeSet('dg_brick', S.brick);
+  safeSet('dg_brick_crate', S.brickCrate);
+  safeSet('dg_bd_packet', S.bdPacket);
   safeSet('dg_rhythm_level', S.rhythmLevel);
   safeSet('dg_audio_listened_v2', S.audioListened);
   safeSet('dg_prayer_cache', S.prayerCache);
   safeSet('dg_arcade_time', S.arcadeTime);
   safeSet('dg_buddy', S.buddy);
-  safeSet('dg_bloom_high', S.bloomHigh);
-  safeSet('dg_bloom_attempts', S.bloomAttempts);
   safeSet('dg_flow', S.flow);
 }
 
@@ -1232,13 +1244,13 @@ function dhikrLocked(dh) {
 }
 
 /* ---------------- UI primitives ---------------- */
-var SCREENS = ['home', 'practice', 'daily', 'learn', 'herbarium', 'reader', 'progress', 'game', 'getting-started', 'companion', 'bloom'];
+var SCREENS = ['home', 'practice', 'daily', 'learn', 'herbarium', 'reader', 'progress', 'game', 'getting-started', 'companion'];
 var currentScreen = 'home';
 
 function showScreen(name) {
   if (SCREENS.indexOf(name) === -1) name = 'home';
   try { buddyTrackScreen(name); } catch (e) { /* buddy time tracking optional */ }
-  try { stopArcade(); stopBloom(); stopAllAudio(); } catch (e) { /* game loop never blocks navigation */ }
+  try { stopArcade(); stopAllAudio(); } catch (e) { /* game loop never blocks navigation */ }
   currentScreen = name;
   for (var i = 0; i < SCREENS.length; i++) {
     var sec = el('screen-' + SCREENS[i]);
@@ -1253,7 +1265,7 @@ function showScreen(name) {
     var fn = { home: renderHome, practice: renderPractice, daily: renderDaily,
                learn: renderLearn, herbarium: renderHerbarium,
                reader: function () {}, progress: renderProgress, game: renderGame, 'getting-started': renderGettingStarted,
-               companion: renderCompanion, bloom: renderBloom }[name];
+               companion: renderCompanion }[name];
     if (fn) fn();
   } catch (e) { /* a screen must never break navigation */ }
 }
@@ -1695,7 +1707,7 @@ function renderHome() {
   var am = sec.querySelector('[data-arcade-menu]');
   if (am) am.addEventListener('click', function () { arcadeScreen = 'menu'; showScreen('game'); });
   var gb = sec.querySelector('[data-go-bloom]');
-  if (gb) gb.addEventListener('click', function () { showScreen('bloom'); });
+  if (gb) gb.addEventListener('click', function () { arcadeScreen = 'bloom'; showScreen('game'); });
   var gc = sec.querySelector('[data-go-companion]');
   if (gc) gc.addEventListener('click', function () { showScreen('companion'); });
   try { wireBuddyScene(sec); } catch (e) { /* buddy optional */ }
@@ -2879,7 +2891,7 @@ function renderGettingStarted() {
    Touch-only controls, no gameplay buttons, no luck-based mechanics. */
 /* GAME_COST is declared once, with the arcade constants near the top. */
 var arcadeScreen = 'menu'; // 'menu' | 'sprout' | 'flip' | 'firefly' | 'vine'
-var sproutG = null, flipG = null, fireflyG = null, vineG = null; // active run states
+var arcadeActive = null; // the run in progress (any game), or null
 
 function nowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -2890,11 +2902,10 @@ function arcadeCancel(G) {
 function stopArcade() {
   arcadeRunEnd();
   arcadeCountdownClear();
-  arcadeCancel(sproutG); arcadeCancel(flipG); arcadeCancel(fireflyG); arcadeCancel(vineG);
-  sproutG = flipG = fireflyG = vineG = null;
+  arcadeCancel(arcadeActive);
+  arcadeActive = null;
   try {
-    ['sprout-canvas', 'flip-canvas', 'firefly-canvas', 'vine-canvas'].forEach(function (id) {
-      var c = el(id);
+    Array.prototype.forEach.call(document.querySelectorAll('canvas.game-canvas'), function (c) {
       if (c) {
         c.onpointerdown = c.onpointermove = c.onpointerup = c.onpointercancel = null;
         c.ontouchstart = c.ontouchmove = c.ontouchend = null;
@@ -2977,7 +2988,7 @@ function arcadeTimeTick() {
 /* time ran out mid-run: end the attempt with an out-of-time panel */
 function arcadeRunTimeUp() {
   var gameId = arcadeRun ? arcadeRun.gameId : null;
-  var G = gameId === 'sprout' ? sproutG : gameId === 'flip' ? flipG : gameId === 'firefly' ? fireflyG : gameId === 'vine' ? vineG : null;
+  var G = (arcadeActive && arcadeActive.gameId === gameId) ? arcadeActive : null;
   var score = G ? Math.floor(Number(G.score) || 0) : 0;
   if (G) G.over = true;
   arcadeRunEnd();
@@ -3048,7 +3059,7 @@ function arcadeOverHtml(gameId, score, unit, isBest, extraHtml) {
   var canAfford = (Number(S.credits) || 0) >= GAME_COST;
   var hasTime = (Number(S.arcadeTime) || 0) > 0;
   var canPlay = canAfford && hasTime;
-  var def = arcadeGameDef(gameId);
+  var def = arcadeGameDef(gameId) || { emoji: '🎮', name: 'Game' };
   var needMsg = !canAfford ? 'Need ' + GAME_COST + ' 🪙 to play'
     : (!hasTime ? 'Need arcade time ⏱ — earn it in Practice' : '');
   return '<div class="sprout-result"><div style="font-size:2.6rem">' + def.emoji + '</div>' +
@@ -3135,762 +3146,9 @@ function arcadeStartCard(gameId, emoji, readyText, startId) {
     '<p class="muted">' + readyText + '</p>' +
     '<button class="btn-gold" id="' + startId + '-btn"' + (canPlay ? '' : ' disabled') + '>' +
     (canPlay ? 'Start · ' + GAME_COST + ' 🪙' : needMsg) + '</button>' +
-    '<button class="' + (canPlay ? 'btn-ghost' : 'btn-gold') + ' btn-warmup" data-practice-run="' + gameId + '">🎯 Free warm-up · ' + ARCADE_PRACTICE_SECS + ' s</button>' +
+    '<button class="' + (canPlay ? 'btn-ghost' : 'btn-gold') + ' btn-warmup" data-practice-run="' + gameId + '">🎯 Free warm-up · ' + arcadeWarmLabel(gameId) + '</button>' +
     (canPlay ? '' : '<p class="muted" style="margin-top:8px">Earn coins from morning &amp; evening adhkar and every 33 dhikr in Practice. <button class="link-arrow" data-earn>How earning works</button></p>') +
     '</div>';
-}
-
-/* ---------------- SPROUT CLIMB ----------------
-   Your own companion bounces upward on its own. Press and slide to steer:
-   the further you slide from where you pressed, the faster it moves.
-   A quick tap = one bonus mid-air jump per bounce. The first 100 m are a
-   gentle on-ramp; tiers every 100 m add moving and breakable platforms,
-   springs and a 5-second jetpack. Shared loop/effects: js/arcade-fx.js */
-
-function sproutSkin() {
-  var t = (typeof currentTheme === 'function') ? currentTheme() : 'garden';
-  if (t === 'highway') return { bgTop: '#182236', bgBot: '#0a0e16', plat: '#46586f', edge: '#ffd23f', deco: '🏁', name: 'Turbo Climb' };
-  if (t === 'mine') return { bgTop: '#2b1f12', bgBot: '#0f0b07', plat: '#7a5636', edge: '#ffcf6e', deco: '💎', name: 'Shaft Climb' };
-  return { bgTop: '#16281d', bgBot: '#0b100e', plat: '#2f6b4f', edge: '#9fe0b8', deco: '🌸', name: 'Sprout Climb' };
-}
-
-function sproutRoundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-function sproutTier(G) { return Math.floor(Math.max(0, -G.minWy / 10) / 100); }
-
-function sproutAddPlat(G) {
-  var top = G.plats.length ? G.plats[G.plats.length - 1].wy : 30;
-  var tier = sproutTier(G);
-  /* on-ramp: the first 100 m use short, easy gaps; later gaps are always clearable (jump ~139px) */
-  var gap = tier < 1 ? 50 + G.rng() * 30 : Math.min(118, 62 + G.rng() * 46 + tier * 5);
-  var w = Math.max(42, G.PW - tier * 3); // platforms narrow with height — difficulty never plateaus
-  var kind = 'normal';
-  var rt = Math.min(4, tier), r = G.rng();
-  var breakP = rt >= 1 ? 0.05 + rt * 0.045 : 0;
-  var moveP = rt >= 1 ? 0.08 + rt * 0.05 : 0;
-  if (r < breakP) kind = 'break';
-  else if (r < breakP + moveP) kind = 'moving';
-  var p = { x: G.rng() * (G.W - w), wy: top - gap, w: w, kind: kind, vx: 0,
-            broken: false, breakT: 0, spring: false, jetpack: false };
-  if (kind === 'moving') p.vx = (55 + tier * 22) * (G.rng() < 0.5 ? -1 : 1);
-  if (kind === 'normal' && G.rng() < 0.08) p.spring = true;
-  if (tier >= 1 && G.rng() < 0.03) p.jetpack = true;
-  G.plats.push(p);
-}
-
-function sproutGen(G) {
-  var highest = G.plats[G.plats.length - 1].wy;
-  while (highest > G.camY - 80) { sproutAddPlat(G); highest = G.plats[G.plats.length - 1].wy; }
-  var kept = [];
-  for (var i = 0; i < G.plats.length; i++) {
-    var p = G.plats[i];
-    if (p.wy > G.camY + G.H + 80) continue;
-    if (p.broken && p.breakT <= 0) continue;
-    kept.push(p);
-  }
-  G.plats = kept;
-}
-
-function sproutJetpackOn(G) {
-  G.jetpack = 5;
-  fxBurst(G, G.x, G.wy - G.camY, ['#ffd94d', '#ff8a65', '#ffffff'], 14, 180);
-  fxFloat(G, G.x, G.wy - G.camY - 40, 'Jetpack!');
-  try { sfx('score'); haptic(20); } catch (e) {}
-}
-function collectJetpack(G) {
-  for (var i = 0; i < G.plats.length; i++) {
-    var p = G.plats[i];
-    if (!p.jetpack || p.broken) continue;
-    if (Math.abs(G.x - (p.x + p.w / 2)) < 30 && Math.abs(G.wy - (p.wy - 30)) < 36) {
-      p.jetpack = false;
-      sproutJetpackOn(G);
-      break;
-    }
-  }
-}
-function sproutAirJump(G) {
-  if (!G.airJump || G.over || G.dying || G.jetpack > 0) return;
-  G.vy = -G.BOUNCE * 0.9;
-  G.airJump = false;
-  G.squash = -0.18;
-  fxBurst(G, G.x, G.wy - G.camY + 16, [G.skin.edge, '#ffffff'], 7, 90);
-  try { sfx('jump'); } catch (e) {}
-}
-function sproutMilestone(G) {
-  var mark = Math.floor(G.score / 50);
-  if (mark > G.lastMark) {
-    G.lastMark = mark;
-    fxFloat(G, G.W / 2, 104, fmtNum(mark * 50) + ' m!');
-    try { sfx('score'); } catch (e) {}
-  }
-}
-
-function sproutStep(G, dt) {
-  var i, p;
-  G.t += dt;
-  G.squash += (0 - G.squash) * Math.min(1, dt * 12);
-  for (i = 0; i < G.plats.length; i++) {
-    p = G.plats[i];
-    if (p.kind === 'moving' && !p.broken) {
-      p.x += p.vx * dt;
-      if (p.x <= 0) { p.x = 0; p.vx = Math.abs(p.vx); }
-      else if (p.x + p.w >= G.W) { p.x = G.W - p.w; p.vx = -Math.abs(p.vx); }
-    }
-    if (p.broken) p.breakT -= dt;
-  }
-  if (G.keyDir) {
-    G.vx = G.keyDir * 360;
-  } else if (G.ptr) {
-    /* joystick-style: speed follows how far the finger slid from where it pressed */
-    var want = (G.ptrX - G.anchorX) * 8;
-    if (want > 380) want = 380;
-    if (want < -380) want = -380;
-    G.vx = want;
-  } else {
-    G.vx *= Math.pow(0.0005, dt);
-    if (Math.abs(G.vx) < 4) G.vx = 0;
-  }
-  // jetpack: 5 seconds of powered flight
-  if (G.jetpack > 0) {
-    G.jetpack -= dt;
-    G.vy = -950;
-    G.wy += G.vy * dt;
-    G.x += G.vx * dt;
-    if (G.x < -20) G.x += G.W + 40;
-    if (G.x > G.W + 20) G.x -= G.W + 40;
-    if (G.wy < G.camY + G.H * 0.42) G.camY = G.wy - G.H * 0.42;
-    if (G.wy < G.minWy) { G.minWy = G.wy; G.score = Math.floor(-G.minWy / 10); }
-    sproutGen(G);
-    collectJetpack(G);
-    sproutMilestone(G);
-    if (G.jetpack <= 0) { G.vy = -200; G.airJump = true; }
-    return;
-  }
-  var prevBottom = G.wy + 17;
-  G.vy += G.GRAV * dt;
-  if (G.vy > 1400) G.vy = 1400;
-  G.wy += G.vy * dt;
-  G.x += G.vx * dt;
-  if (G.x < -20) G.x += G.W + 40;
-  if (G.x > G.W + 20) G.x -= G.W + 40;
-  if (G.vy > 0) {
-    var nb = G.wy + 17;
-    for (i = 0; i < G.plats.length; i++) {
-      p = G.plats[i];
-      if (p.broken) continue;
-      if (prevBottom <= p.wy && nb >= p.wy && G.x + 18 > p.x && G.x - 18 < p.x + p.w) {
-        G.wy = p.wy - 17;
-        G.vy = p.spring ? -G.BOUNCE * 1.7 : -G.BOUNCE;
-        G.airJump = true; // one bonus mid-air jump per platform contact
-        G.squash = 0.22;
-        fxBurst(G, G.x, p.wy - G.camY, [p.kind === 'break' ? '#c9a227' : G.skin.edge], p.spring ? 12 : 4, p.spring ? 160 : 60);
-        if (p.spring) { try { sfx('jump'); } catch (e) {} }
-        if (p.kind === 'break') { p.broken = true; p.breakT = 0.35; }
-        if (p.jetpack) { p.jetpack = false; sproutJetpackOn(G); }
-        break;
-      }
-    }
-  }
-  collectJetpack(G);
-  if (G.wy < G.camY + G.H * 0.42) G.camY = G.wy - G.H * 0.42;
-  if (G.wy < G.minWy) { G.minWy = G.wy; G.score = Math.floor(-G.minWy / 10); }
-  sproutMilestone(G);
-  sproutGen(G);
-  if (G.wy - G.camY > G.H + 60) arcadeDie(G, G.x, G.H - 16, [G.skin.edge, '#ffffff', '#ffd94d']);
-}
-
-function sproutDrawSpring(ctx, x, y, color) {
-  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(x - 8, y);
-  for (var k = 1; k <= 4; k++) ctx.lineTo(x + (k % 2 ? 8 : -8), y - k * 3.2);
-  ctx.stroke();
-  ctx.fillStyle = color; ctx.fillRect(x - 10, y - 15, 20, 3);
-}
-function sproutDraw(G) {
-  var ctx = G.ctx, W = G.W, H = G.H, skin = G.skin, i;
-  arcadeBackdrop(ctx, W, H, G.bd, G.camY, 'v');
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (i = 0; i < G.plats.length; i++) {
-    var p = G.plats[i], sy = p.wy - G.camY;
-    if (sy < -40 || sy > H + 40) continue;
-    var alpha = (p.broken && p.breakT > 0) ? Math.max(0.15, p.breakT / 0.35) : 1;
-    ctx.globalAlpha = alpha;
-    var drop = p.broken ? (0.35 - p.breakT) * 60 : 0;
-    if (p.kind === 'break') ctx.fillStyle = '#8a6a4a';
-    else if (p.kind === 'moving') ctx.fillStyle = '#5a7a9a';
-    else ctx.fillStyle = skin.plat;
-    sproutRoundRect(ctx, p.x, sy + drop, p.w, G.PH, 7); ctx.fill();
-    ctx.fillStyle = p.kind === 'break' ? '#c9a227' : skin.edge;
-    ctx.fillRect(p.x + 4, sy + drop, p.w - 8, 3);
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
-    var mx = p.x + p.w / 2, my = sy + drop + 8;
-    if (p.kind === 'moving') { // little arrows both ways
-      ctx.beginPath(); ctx.moveTo(mx - 10, my); ctx.lineTo(mx - 5, my - 3); ctx.moveTo(mx - 10, my); ctx.lineTo(mx - 5, my + 3);
-      ctx.moveTo(mx + 10, my); ctx.lineTo(mx + 5, my - 3); ctx.moveTo(mx + 10, my); ctx.lineTo(mx + 5, my + 3); ctx.stroke();
-    }
-    if (p.kind === 'break') { // a crack
-      ctx.beginPath(); ctx.moveTo(mx - 7, sy + drop + 3); ctx.lineTo(mx - 1, my); ctx.lineTo(mx - 4, sy + drop + G.PH - 2);
-      ctx.moveTo(mx - 1, my); ctx.lineTo(mx + 7, my - 2); ctx.stroke();
-    }
-    if (p.spring) sproutDrawSpring(ctx, mx, sy, '#ffd94d');
-    if (p.jetpack) { ctx.font = '20px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif'; ctx.fillText('🚀', mx, sy - 22); }
-    ctx.globalAlpha = 1;
-  }
-  var sxy = G.wy - G.camY;
-  if (G.jetpack > 0) { // flickering flame under the climber
-    var fl = 14 + Math.sin(G.t * 40) * 5;
-    ctx.fillStyle = '#ff8a3d';
-    ctx.beginPath(); ctx.moveTo(G.x - 9, sxy + 14); ctx.lineTo(G.x, sxy + 14 + fl + 8); ctx.lineTo(G.x + 9, sxy + 14); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#ffe27a';
-    ctx.beginPath(); ctx.moveTo(G.x - 5, sxy + 14); ctx.lineTo(G.x, sxy + 14 + fl); ctx.lineTo(G.x + 5, sxy + 14); ctx.closePath(); ctx.fill();
-  }
-  var img = G.hero;
-  if (img && img.complete && img.naturalWidth) {
-    var hh = 82, ww = hh * 200 / 246, sq = G.squash;
-    ctx.save();
-    ctx.translate(G.x, sxy + 17);
-    ctx.scale(1 + sq * 0.8, 1 - sq);
-    ctx.drawImage(img, -ww / 2, -hh * 0.976, ww, hh);
-    ctx.restore();
-  } else {
-    ctx.font = '36px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif';
-    ctx.fillText('🌱', G.x, sxy);
-  }
-  if (G.costume && G.costume.id !== 'sproutling') { // the chosen costume, worn as a badge
-    ctx.font = '17px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif';
-    ctx.fillText(G.costume.emoji, G.x + 15, sxy + 6);
-  }
-  if (G.airJump && G.jetpack <= 0) { ctx.font = '700 13px Nunito,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText('✦', G.x - 20, sxy - 6); }
-  arcadeHud(G, '▲ ' + G.score + ' m', fmtNum(Math.max(arcadeHigh('sprout'), G.score)) + ' m');
-  if (G.jetpack > 0) {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd94d';
-    ctx.font = '800 14px Nunito,sans-serif';
-    ctx.fillText('🚀 ' + G.jetpack.toFixed(1) + 's', W / 2, 96);
-  }
-}
-
-function sproutGameOver(G) {
-  arcadeFinish(G, 'm', [SPROUT_COSTUMES],
-    { emoji: '🧗', title: 'New best climb!', sub: 'You reached ' + fmtNum(G.score) + ' m — alhamdulillah!' });
-}
-
-/* practice === true: a free 30-second warm-up (no coins, no clock, no best) */
-function startSproutRun(practice) {
-  practice = practice === true;
-  var attempt = practice ? 0 : arcadeStartDeduct('sprout');
-  if (!practice && !attempt) return;
-  var wrap = el('sprout-wrap');
-  if (wrap) wrap.hidden = false;
-  var setup = arcadeCanvas('sprout-wrap', 'sprout-canvas', 480);
-  if (!setup) return;
-  stopArcade();
-  if (!practice) arcadeCommitStart('sprout');
-  arcadeShowRun('sprout-wrap', 'sprout-over', 'sprout-start-card');
-  var canvas = setup.canvas;
-  var W = setup.W, H = setup.H;
-  var G = {
-    ctx: setup.ctx, W: W, H: H, skin: sproutSkin(), bd: arcadeSkin(), practice: practice,
-    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 7919 + 13),
-    x: W / 2, wy: 0, vy: 0, vx: 0, t: 0, squash: 0, lastMark: 0,
-    camY: 0, minWy: 0, score: 0,
-    plats: [], raf: 0, over: false,
-    ptr: false, ptrX: W / 2, anchorX: W / 2, downT: 0, downX: 0, downY: 0, keyDir: 0,
-    airJump: false, jetpack: 0,
-    hero: arcadeBuddyImage(),
-    costume: sproutCostumeById(S.sproutEquipped),
-    GRAV: 2300, BOUNCE: 800, PW: 66, PH: 14
-  };
-  G.plats.push({ x: W / 2 - G.PW / 2, wy: 30, w: G.PW, kind: 'normal', vx: 0, broken: false, breakT: 0, spring: false, jetpack: false });
-  for (var i = 0; i < 14; i++) sproutAddPlat(G);
-  G.vy = -G.BOUNCE; // launch immediately — the first jump starts with the run
-  sproutG = G;
-  function toX(e) {
-    try { return e.clientX - canvas.getBoundingClientRect().left; } catch (err) { return G.x; }
-  }
-  canvas.onpointerdown = function (e) {
-    if (e.preventDefault) e.preventDefault();
-    if (G.countdown || G.paused || G.dying) return;
-    G.ptr = true; G.ptrX = G.anchorX = toX(e);
-    G.downT = nowMs(); G.downX = e.clientX; G.downY = e.clientY;
-    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-  };
-  canvas.onpointermove = function (e) { if (G.ptr) G.ptrX = toX(e); };
-  canvas.onpointerup = function (e) {
-    // quick tap (not a steering slide) = the bonus mid-air jump
-    if (G.ptr && e && typeof e.clientX === 'number') {
-      var dtms = nowMs() - G.downT;
-      var moved = Math.hypot(e.clientX - G.downX, e.clientY - G.downY);
-      if (dtms < 260 && moved < 16) sproutAirJump(G);
-    }
-    G.ptr = false;
-  };
-  canvas.onpointercancel = function () { G.ptr = false; };
-  G.onKey = function (k, down, rep) {
-    if (k === 'ArrowLeft' || k === 'a' || k === 'A') G.keyL = down;
-    else if (k === 'ArrowRight' || k === 'd' || k === 'D') G.keyR = down;
-    else if (down && !rep && (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W')) sproutAirJump(G);
-    G.keyDir = (G.keyR ? 1 : 0) - (G.keyL ? 1 : 0);
-  };
-  arcadeBoot(G, { gameId: 'sprout', live: function () { return sproutG === G; },
-    step: sproutStep, draw: sproutDraw, finish: function () { sproutGameOver(G); } });
-}
-
-/* ---------------- FLIP RUNNER ----------------
-   The runner sprints right on its own; tap anywhere to flip gravity and run
-   on the ceiling. Only one side ever has a gap at a time, so a flip always
-   saves you. Starts slow and gap-friendly; spikes appear from 200 m. */
-function flipSkin() {
-  var t = currentTheme();
-  if (t === 'highway') return { bgTop: '#1a2233', bgBot: '#0a0e16', ground: '#3a4a63', edge: '#ffd23f' };
-  if (t === 'mine') return { bgTop: '#2b1f12', bgBot: '#0f0b07', ground: '#6b4e2e', edge: '#ffcf6e' };
-  return { bgTop: '#14231a', bgBot: '#0b100e', ground: '#2f6b4f', edge: '#9fe0b8' };
-}
-function flipGen(G, tier) {
-  while (G.cursor < G.W + 200) {
-    var easy = tier < 1;
-    var solid = (easy ? 260 : 160) + G.rng() * (easy ? 200 : 170);
-    var gap = easy ? 70 + G.rng() * 40 : 90 + G.rng() * 80 + Math.min(tier, 6) * 12;
-    var floorGap = G.rng() < 0.5;
-    var gx = G.cursor + solid, segStart = G.cursor;
-    (floorGap ? G.floors : G.ceils).push({ x: segStart, w: gx - segStart });
-    (floorGap ? G.ceils : G.floors).push({ x: segStart, w: gx + gap - segStart }); // the other side stays solid over the gap
-    if (tier >= 2 && solid > 230 && G.rng() < 0.2 + tier * 0.04) {
-      G.obs.push({ x: segStart + 60 + G.rng() * (solid - 150), side: floorGap ? 'floor' : 'ceil' });
-    }
-    G.cursor = gx + gap;
-  }
-}
-function flipDoFlip(G) {
-  if (G.over || G.dying) return;
-  G.g *= -1; G.vy = 0; G.grounded = false;
-  fxBurst(G, G.x, G.y, [G.custom.shirt.color || '#ffffff', G.skin.edge], 6, 90);
-  try { sfx('flip'); haptic(6); } catch (e) {}
-}
-function flipStep(G, dt) {
-  var tier = Math.floor(G.score / 100);
-  /* on-ramp: 180 px/s at the start, reaching the full curve by 200 m */
-  var speed = G.score < 200 ? 180 + G.score / 200 * 115 : Math.min(560, 235 + tier * 30);
-  var floorY = G.H - 46, ceilY = 46;
-  G.vy += G.g * 2600 * dt;
-  if (G.vy > 1500) G.vy = 1500;
-  if (G.vy < -1500) G.vy = -1500;
-  G.y += G.vy * dt;
-  G.dist += speed * dt;
-  G.score = Math.floor(G.dist / 40);
-  var mark = Math.floor(G.score / 100);
-  if (mark > G.lastMark) { G.lastMark = mark; fxFloat(G, G.W / 2, 96, fmtNum(mark * 100) + ' m!'); try { sfx('score'); } catch (e) {} }
-  var i, sh = speed * dt;
-  for (i = 0; i < G.floors.length; i++) G.floors[i].x -= sh;
-  for (i = 0; i < G.ceils.length; i++) G.ceils[i].x -= sh;
-  for (i = 0; i < G.obs.length; i++) G.obs[i].x -= sh;
-  G.cursor -= sh; // scroll the spawn cursor so the run stays endless
-  var px = G.x;
-  function segAt(list) {
-    for (var k = 0; k < list.length; k++) {
-      var sg = list[k];
-      if (px >= sg.x && px <= sg.x + sg.w) return sg;
-    }
-    return null;
-  }
-  if (G.g > 0) {
-    var f = segAt(G.floors);
-    if (f && G.vy >= 0 && G.y + G.h / 2 >= floorY && G.y + G.h / 2 <= floorY + 24) {
-      if (!G.grounded) fxBurst(G, G.x, floorY, [G.skin.edge], 4, 60);
-      G.y = floorY - G.h / 2; G.vy = 0; G.grounded = true;
-    } else if (G.grounded && !f) G.grounded = false;
-    if (G.y - G.h / 2 > G.H) { arcadeDie(G, G.x, G.H - 12); return; }
-  } else {
-    var c = segAt(G.ceils);
-    if (c && G.vy <= 0 && G.y - G.h / 2 <= ceilY && G.y - G.h / 2 >= ceilY - 24) {
-      if (!G.grounded) fxBurst(G, G.x, ceilY, [G.skin.edge], 4, 60);
-      G.y = ceilY + G.h / 2; G.vy = 0; G.grounded = true;
-    } else if (G.grounded && !c) G.grounded = false;
-    if (G.y + G.h / 2 < 0) { arcadeDie(G, G.x, 12); return; }
-  }
-  for (i = 0; i < G.obs.length; i++) {
-    var o = G.obs[i];
-    /* hit box hugs the triangle: its middle, and its lower two-thirds */
-    var top = o.side === 'floor' ? floorY - 16 : ceilY, bot = o.side === 'floor' ? floorY : ceilY + 16;
-    if (G.x + G.w / 2 > o.x + 6 && G.x - G.w / 2 < o.x + 18 &&
-        G.y + G.h / 2 > top && G.y - G.h / 2 < bot) {
-      arcadeDie(G, G.x, G.y, ['#d9534f', '#ffffff', '#ffd94d']); return;
-    }
-  }
-  flipGen(G, tier);
-  G.floors = G.floors.filter(function (sg) { return sg.x + sg.w > -80; });
-  G.ceils = G.ceils.filter(function (sg) { return sg.x + sg.w > -80; });
-  G.obs = G.obs.filter(function (o) { return o.x > -80; });
-}
-function flipDraw(G) {
-  var ctx = G.ctx, W = G.W, H = G.H, skin = G.skin, i;
-  var floorY = H - 46, ceilY = 46;
-  arcadeBackdrop(ctx, W, H, G.bd, G.dist, 'h');
-  function slab(sg, y, h, edgeY) {
-    ctx.fillStyle = skin.ground;
-    ctx.fillRect(sg.x, y, sg.w, h);
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
-    for (var sx = Math.ceil(sg.x / 28) * 28; sx < sg.x + sg.w - 6; sx += 28) ctx.fillRect(sx, y + 6, 3, h - 12);
-    ctx.fillStyle = skin.edge;
-    ctx.fillRect(sg.x, edgeY, sg.w, 3);
-  }
-  for (i = 0; i < G.ceils.length; i++) slab(G.ceils[i], 0, ceilY, ceilY - 3);
-  for (i = 0; i < G.floors.length; i++) slab(G.floors[i], floorY, H - floorY, floorY);
-  // spike obstacles
-  for (i = 0; i < G.obs.length; i++) {
-    var o = G.obs[i];
-    var oy = o.side === 'floor' ? floorY : ceilY, d = o.side === 'floor' ? -1 : 1;
-    ctx.fillStyle = '#d9534f';
-    ctx.beginPath(); ctx.moveTo(o.x, oy); ctx.lineTo(o.x + 12, oy + d * 24); ctx.lineTo(o.x + 24, oy); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.beginPath(); ctx.moveTo(o.x + 7, oy); ctx.lineTo(o.x + 12, oy + d * 20); ctx.lineTo(o.x + 12, oy); ctx.closePath(); ctx.fill();
-  }
-  // runner: shirt torso, head, hat, running shoes (flips with gravity)
-  var up = G.g < 0 ? -1 : 1;
-  var cx = G.x, cy = G.y;
-  var stride = G.grounded ? Math.sin(G.dist / 9) * 6 : 3;
-  ctx.fillStyle = G.custom.shoes.color || '#8a6a4a';
-  ctx.fillRect(cx - 10 + stride, cy + up * (G.h / 2 - 6) - (up > 0 ? 0 : 0), 10, 6);
-  ctx.fillRect(cx + 1 - stride, cy + up * (G.h / 2 - 6), 10, 6);
-  ctx.fillStyle = G.custom.shirt.color || '#f4efe3';
-  sproutRoundRect(ctx, cx - G.w / 2, cy - G.h / 2 + (up > 0 ? 8 : 0), G.w, G.h - 8, 6);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
-  ctx.fillRect(cx - G.w / 2 + 4, cy - up * 2, G.w - 8, 3);
-  var hy = cy - up * (G.h / 2 - 4);
-  ctx.fillStyle = '#e8b98a';
-  ctx.beginPath(); ctx.arc(cx, hy, 9, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#2b1d12';
-  ctx.beginPath(); ctx.arc(cx + 4, hy - up * 1, 1.6, 0, Math.PI * 2); ctx.fill();
-  if (G.custom.hat.color) {
-    ctx.fillStyle = G.custom.hat.color;
-    ctx.beginPath();
-    if (up > 0) ctx.arc(cx, hy, 9, Math.PI, 0); else ctx.arc(cx, hy, 9, 0, Math.PI);
-    ctx.fill();
-    ctx.fillRect(up > 0 ? cx - 2 : cx - 9, hy - (up > 0 ? 2 : -1), 13, 3);
-  }
-  arcadeHud(G, '➤ ' + G.score + ' m', fmtNum(Math.max(arcadeHigh('flip'), G.score)) + ' m');
-}
-function flipGameOver(G) {
-  arcadeFinish(G, 'm', [FLIP_SHIRTS, FLIP_SHOES, FLIP_HATS],
-    { emoji: '🌀', title: 'New best run!', sub: 'You ran ' + fmtNum(G.score) + ' m — alhamdulillah!' });
-}
-function startFlipRun(practice) {
-  practice = practice === true;
-  var attempt = practice ? 0 : arcadeStartDeduct('flip');
-  if (!practice && !attempt) return;
-  var wrap = el('flip-wrap');
-  if (wrap) wrap.hidden = false;
-  var setup = arcadeCanvas('flip-wrap', 'flip-canvas', 420);
-  if (!setup) return;
-  stopArcade();
-  if (!practice) arcadeCommitStart('flip');
-  arcadeShowRun('flip-wrap', 'flip-over', 'flip-start-card');
-  var canvas = setup.canvas;
-  var W = setup.W, H = setup.H;
-  var G = {
-    ctx: setup.ctx, W: W, H: H, practice: practice,
-    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 104729 + 7),
-    x: Math.round(W * 0.32), y: H - 46 - 17, vy: 0, g: 1, w: 26, h: 34,
-    dist: 0, score: 0, grounded: true, lastMark: 0,
-    floors: [{ x: -60, w: W + 660 }], ceils: [{ x: -60, w: W + 660 }], // a long safe start
-    cursor: W + 600, obs: [],
-    skin: flipSkin(), bd: arcadeSkin(), raf: 0, over: false,
-    custom: {
-      shirt: flipOptById(FLIP_SHIRTS, S.flipCustom.shirt),
-      shoes: flipOptById(FLIP_SHOES, S.flipCustom.shoes),
-      hat: flipOptById(FLIP_HATS, S.flipCustom.hat)
-    }
-  };
-  flipG = G;
-  canvas.onpointerdown = function (e) {
-    if (e.preventDefault) e.preventDefault();
-    if (G.countdown || G.paused) return;
-    if (flipG === G) flipDoFlip(G);
-  };
-  G.onKey = function (k, down, rep) {
-    if (down && !rep && (k === ' ' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'w' || k === 'W' || k === 's' || k === 'S')) flipDoFlip(G);
-  };
-  arcadeBoot(G, { gameId: 'flip', live: function () { return flipG === G; },
-    step: flipStep, draw: flipDraw, finish: function () { flipGameOver(G); } });
-}
-
-/* ---------------- FIREFLY FLIGHT ----------------
-   Tap to flap through the arches. The firefly hovers until your first tap;
-   the first arches are wide with gentle height changes, then they narrow
-   and speed rises with score. One point per arch. */
-function fireflyFlap(G) {
-  if (G.over || G.dying) return;
-  G.hover = false;
-  G.vy = -400;
-  G.flapT = 0.2;
-}
-function startFireflyRun(practice) {
-  practice = practice === true;
-  var attempt = practice ? 0 : arcadeStartDeduct('firefly');
-  if (!practice && !attempt) return;
-  var wrap = el('firefly-wrap');
-  if (wrap) wrap.hidden = false;
-  var setup = arcadeCanvas('firefly-wrap', 'firefly-canvas', 480);
-  if (!setup) return;
-  stopArcade();
-  if (!practice) arcadeCommitStart('firefly');
-  arcadeShowRun('firefly-wrap', 'firefly-over', 'firefly-start-card');
-  var canvas = setup.canvas;
-  var W = setup.W, H = setup.H;
-  var G = {
-    ctx: setup.ctx, W: W, H: H, practice: practice,
-    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 1299709 + 3),
-    x: Math.round(W * 0.35), y: Math.round(H * 0.45), vy: 0, r: 12, t: 0, flapT: 0,
-    hover: true, scroll: 0, archCount: 0, lastGy: Math.round(H * 0.45),
-    arches: [], nextX: W + 120, score: 0, over: false, raf: 0, bd: arcadeSkin(),
-    glow: colorOptById(FIREFLY_GLOWS, S.fireflyGlow).color || '#ffd94d'
-  };
-  fireflyG = G;
-  canvas.onpointerdown = function (e) {
-    if (e.preventDefault) e.preventDefault();
-    if (G.countdown || G.paused) return;
-    if (fireflyG === G) fireflyFlap(G);
-  };
-  G.onKey = function (k, down, rep) {
-    if (down && !rep && (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W')) fireflyFlap(G);
-  };
-  arcadeBoot(G, { gameId: 'firefly', live: function () { return fireflyG === G; },
-    step: fireflyStep, draw: fireflyDraw, finish: function () { fireflyGameOver(G); } });
-}
-function fireflyStep(G, dt) {
-  G.t += dt;
-  G.flapT = Math.max(0, G.flapT - dt);
-  if (G.hover) { G.y = G.H * 0.45 + Math.sin(G.t * 3) * 8; return; } // waits for the first tap
-  var speed = Math.min(430, 195 + G.score * 2.4);
-  G.vy += 1200 * dt;
-  if (G.vy > 800) G.vy = 800;
-  G.y += G.vy * dt;
-  G.scroll += speed * dt;
-  var i, a;
-  for (i = 0; i < G.arches.length; i++) {
-    a = G.arches[i];
-    a.x -= speed * dt;
-    if (!a.passed && a.x + a.w < G.x) {
-      a.passed = true; G.score++;
-      fxFloat(G, G.x, G.y - 30, '+1');
-      fxBurst(G, G.x, G.y, [G.glow, '#ffffff'], 8, 110);
-      try { sfx('score'); haptic(8); } catch (e) {}
-    }
-  }
-  G.nextX -= speed * dt; // scroll the spawn cursor with the world so arches keep coming
-  while (G.nextX < G.W + 160) {
-    var gapH = Math.max(112, 200 - G.score * 2.2);
-    var gy;
-    if (G.archCount < 10) { // gentle start: small height changes between neighbours
-      gy = G.lastGy + (G.rng() - 0.5) * 240;
-      gy = Math.max(100, Math.min(G.H - 100, gy));
-    } else {
-      gy = 100 + G.rng() * (G.H - 200);
-    }
-    G.lastGy = gy; G.archCount++;
-    G.arches.push({ x: G.nextX, gapY: gy, gapH: gapH, w: 56, passed: false });
-    G.nextX += 235 + G.rng() * 60;
-  }
-  G.arches = G.arches.filter(function (x) { return x.x + x.w > -60; });
-  if (G.y - G.r < 0 || G.y + G.r > G.H) { arcadeDie(G, G.x, Math.max(8, Math.min(G.H - 8, G.y)), [G.glow, '#ffffff']); return; }
-  for (i = 0; i < G.arches.length; i++) {
-    a = G.arches[i];
-    if (G.x + G.r > a.x && G.x - G.r < a.x + a.w) {
-      if (G.y - G.r < a.gapY - a.gapH / 2 || G.y + G.r > a.gapY + a.gapH / 2) {
-        arcadeDie(G, G.x, G.y, [G.glow, '#ffffff']); return;
-      }
-    }
-  }
-}
-function fireflyDraw(G) {
-  var ctx = G.ctx, W = G.W, H = G.H, i;
-  arcadeBackdrop(ctx, W, H, G.bd, G.scroll, 'h');
-  for (i = 0; i < G.arches.length; i++) {
-    var a = G.arches[i];
-    var topB = a.gapY - a.gapH / 2, botT = a.gapY + a.gapH / 2;
-    drawArchPillar(ctx, G.bd, a.x, a.w, -12, topB, topB, false);
-    drawArchPillar(ctx, G.bd, a.x, a.w, botT, H + 12, botT, true);
-  }
-  var tilt = G.hover ? 0 : Math.max(-0.5, Math.min(0.6, G.vy / 1300));
-  drawFirefly(ctx, G.x, G.y, G.r, G.glow, G.t, G.flapT, tilt);
-  if (G.hover && !G.countdown) {
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '800 16px Nunito,sans-serif'; ctx.fillStyle = '#f4efe3';
-    ctx.globalAlpha = 0.6 + Math.sin(G.t * 4) * 0.3;
-    ctx.fillText('Tap to fly!', W / 2, H * 0.45 + 60);
-    ctx.globalAlpha = 1;
-  }
-  arcadeHud(G, '✨ ' + G.score, fmtNum(Math.max(arcadeHigh('firefly'), G.score)));
-}
-function fireflyGameOver(G) {
-  arcadeFinish(G, 'arches', [FIREFLY_GLOWS],
-    { emoji: '✨', title: 'New best flight!', sub: fmtNum(G.score) + ' arches — alhamdulillah!' });
-}
-
-/* ---------------- VINE SNAKE ----------------
-   Swipe to steer, or tap left/right to turn. Guide the growing vine to the
-   water drops without tangling. The walls are open (you wrap round) for the
-   first 5 drops; speed rises with every drop. */
-var VINE_OPEN_WALLS = 5;
-function vineDrop(G) {
-  var free = [];
-  for (var x = 0; x < G.N; x++) {
-    for (var y = 0; y < G.N; y++) {
-      var on = false;
-      for (var i = 0; i < G.snake.length; i++) {
-        if (G.snake[i].x === x && G.snake[i].y === y) { on = true; break; }
-      }
-      if (!on) free.push({ x: x, y: y });
-    }
-  }
-  if (!free.length) return { x: 0, y: 0 };
-  return free[Math.floor(G.rng() * free.length)];
-}
-function vineQueueDir(G, nd) {
-  var last = G.queue.length ? G.queue[G.queue.length - 1] : G.dir;
-  if ((nd.x !== -last.x || nd.y !== -last.y) && (nd.x !== last.x || nd.y !== last.y)) {
-    if (G.queue.length < 3) G.queue.push(nd);
-  }
-}
-function vineTurn(G, side) {
-  var d = G.queue.length ? G.queue[G.queue.length - 1] : G.dir;
-  vineQueueDir(G, side < 0 ? { x: d.y, y: -d.x } : { x: -d.y, y: d.x });
-}
-function vineTick(G) {
-  if (G.queue.length) G.dir = G.queue.shift();
-  var head = { x: G.snake[0].x + G.dir.x, y: G.snake[0].y + G.dir.y };
-  var cell = G.cell;
-  if (head.x < 0 || head.y < 0 || head.x >= G.N || head.y >= G.N) {
-    if (G.score < VINE_OPEN_WALLS) { head.x = (head.x + G.N) % G.N; head.y = (head.y + G.N) % G.N; }
-    else { arcadeDie(G, (G.snake[0].x + 0.5) * cell, (G.snake[0].y + 0.5) * cell, [G.color, '#ffffff']); return; }
-  }
-  var grows = G.drop && head.x === G.drop.x && head.y === G.drop.y;
-  var lim = G.snake.length - (grows ? 0 : 1);
-  for (var i = 0; i < lim; i++) {
-    if (G.snake[i].x === head.x && G.snake[i].y === head.y) {
-      arcadeDie(G, (head.x + 0.5) * cell, (head.y + 0.5) * cell, [G.color, '#ffffff']); return;
-    }
-  }
-  G.snake.unshift(head);
-  if (grows) {
-    G.score++;
-    G.tick = Math.max(80, G.tick - 4);
-    var dx = (G.drop.x + 0.5) * cell, dy = (G.drop.y + 0.5) * cell;
-    fxBurst(G, dx, dy, ['#5ab8f0', '#bfe6ff', '#ffffff'], 12, 120);
-    fxFloat(G, dx, dy - 16, '+1', '#bfe6ff');
-    if (G.score === VINE_OPEN_WALLS) fxFloat(G, G.W / 2, G.H / 2, 'The walls are closed now!', '#ffb38a');
-    try { sfx('score'); haptic(10); } catch (e) {}
-    G.drop = vineDrop(G);
-  } else {
-    G.snake.pop();
-  }
-}
-function vineStep(G, dt) {
-  G.t += dt;
-  G.acc += dt * 1000;
-  while (G.acc >= G.tick && !G.over && !G.dying) { G.acc -= G.tick; vineTick(G); }
-}
-function vineDraw(G) {
-  var ctx = G.ctx, W = G.W, H = G.H, cell = G.cell, bd = G.bd;
-  var bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, bd.bgTop); bg.addColorStop(1, bd.bgBot);
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  for (var gx = 0; gx < G.N; gx++) { // soft checkerboard soil
-    for (var gy = 0; gy < G.N; gy++) {
-      if ((gx + gy) % 2) continue;
-      ctx.fillStyle = bd.grid;
-      ctx.fillRect(gx * cell, gy * cell, cell, cell);
-    }
-  }
-  if (G.score < VINE_OPEN_WALLS) { // open walls: a dashed, glowing edge
-    ctx.save();
-    ctx.setLineDash([6, 6]); ctx.lineDashOffset = -G.t * 20;
-    ctx.strokeStyle = bd.accent; ctx.globalAlpha = 0.6; ctx.lineWidth = 3;
-    ctx.strokeRect(2, 2, W - 4, H - 4);
-    ctx.restore();
-  } else {
-    ctx.strokeStyle = bd.pillar; ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, W - 4, H - 4);
-  }
-  if (G.drop) drawWaterDrop(ctx, (G.drop.x + 0.5) * cell, (G.drop.y + 0.5) * cell, cell * 1.05, G.t);
-  drawVine(ctx, G, G.t);
-  arcadeHud(G, '💧 ' + G.score, fmtNum(Math.max(arcadeHigh('vine'), G.score)));
-  if (G.score < VINE_OPEN_WALLS) {
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '700 12px Nunito,sans-serif'; ctx.fillStyle = 'rgba(244,239,227,0.75)';
-    var left = VINE_OPEN_WALLS - G.score;
-    ctx.fillText('Walls open for ' + left + ' more drop' + (left === 1 ? '' : 's'), W / 2, H - 14);
-  }
-}
-function vineGameOver(G) {
-  arcadeFinish(G, 'drops', [VINE_COLORS],
-    { emoji: '🌿', title: 'New best vine!', sub: fmtNum(G.score) + ' drops — alhamdulillah!' });
-}
-function startVineRun(practice) {
-  practice = practice === true;
-  var attempt = practice ? 0 : arcadeStartDeduct('vine');
-  if (!practice && !attempt) return;
-  var wrap = el('vine-wrap');
-  if (wrap) wrap.hidden = false;
-  var side = (wrap && wrap.clientWidth) || 340;
-  var setup = arcadeCanvas('vine-wrap', 'vine-canvas', side);
-  if (!setup) return;
-  stopArcade();
-  if (!practice) arcadeCommitStart('vine');
-  arcadeShowRun('vine-wrap', 'vine-over', 'vine-start-card');
-  var canvas = setup.canvas;
-  var N = 17, cell = setup.W / N;
-  var G = {
-    ctx: setup.ctx, W: setup.W, H: setup.W, N: N, cell: cell, practice: practice,
-    rng: sproutRng(practice ? (Math.random() * 1e9) | 0 : attempt * 224737 + 11),
-    snake: [{ x: 4, y: 8 }, { x: 3, y: 8 }, { x: 2, y: 8 }], // left-of-center, moving right: full runway before the far wall
-    dir: { x: 1, y: 0 }, queue: [], drop: null, t: 0,
-    score: 0, acc: 0, tick: 220, over: false, raf: 0, bd: arcadeSkin(),
-    color: colorOptById(VINE_COLORS, S.vineColor).color || '#4caf50',
-    pdown: null
-  };
-  G.drop = vineDrop(G);
-  vineG = G;
-  canvas.onpointerdown = function (e) {
-    if (e.preventDefault) e.preventDefault();
-    if (G.countdown || G.paused) return;
-    G.pdown = { x: e.clientX, y: e.clientY };
-  };
-  canvas.onpointerup = function (e) {
-    if (!G.pdown || vineG !== G || G.over || G.dying) { G.pdown = null; return; }
-    var dx = e.clientX - G.pdown.x, dy = e.clientY - G.pdown.y;
-    G.pdown = null;
-    if (Math.hypot(dx, dy) < 24) {
-      try {
-        var r = canvas.getBoundingClientRect();
-        var hx = (G.snake[0].x + 0.5) * G.cell;
-        vineTurn(G, (e.clientX - r.left) < hx ? -1 : 1);
-      } catch (err) {}
-    } else if (Math.abs(dx) > Math.abs(dy)) {
-      vineQueueDir(G, { x: dx > 0 ? 1 : -1, y: 0 });
-    } else {
-      vineQueueDir(G, { x: 0, y: dy > 0 ? 1 : -1 });
-    }
-    if (e.preventDefault) e.preventDefault();
-  };
-  G.onKey = function (k, down) {
-    if (!down) return;
-    if (k === 'ArrowUp' || k === 'w' || k === 'W') vineQueueDir(G, { x: 0, y: -1 });
-    else if (k === 'ArrowDown' || k === 's' || k === 'S') vineQueueDir(G, { x: 0, y: 1 });
-    else if (k === 'ArrowLeft' || k === 'a' || k === 'A') vineQueueDir(G, { x: -1, y: 0 });
-    else if (k === 'ArrowRight' || k === 'd' || k === 'D') vineQueueDir(G, { x: 1, y: 0 });
-  };
-  arcadeBoot(G, { gameId: 'vine', live: function () { return vineG === G; },
-    step: vineStep, draw: vineDraw, finish: function () { vineGameOver(G); } });
 }
 
 /* ---------------- ARCADE screens ---------------- */
@@ -3898,15 +3156,43 @@ function renderGame() {
   var sec = el('screen-game');
   if (!sec) return;
   stopArcade();
-  if (arcadeScreen === 'sprout') renderSproutScreen(sec);
-  else if (arcadeScreen === 'flip') renderFlipScreen(sec);
-  else if (arcadeScreen === 'firefly') renderFireflyScreen(sec);
-  else if (arcadeScreen === 'vine') renderVineScreen(sec);
-  else renderArcadeMenu(sec);
+  var def = arcadeScreen !== 'menu' ? arcadeGameDef(arcadeScreen) : null;
+  if (def) renderArcadeGameScreen(sec, def);
+  else { arcadeScreen = 'menu'; renderArcadeMenu(sec); }
   var warm = sec.querySelectorAll('[data-practice-run]');
   for (var w = 0; w < warm.length; w++) {
     (function (b) { b.addEventListener('click', function () { arcadeStarter(b.getAttribute('data-practice-run'))(true); }); })(warm[w]);
   }
+}
+
+/* one screen for every game: intro, balance, best, wardrobe, play area, start card */
+function renderArcadeGameScreen(sec, def) {
+  var best = arcadeHigh(def.id);
+  var html = arcadeBackBtn() +
+    '<span class="kicker k-sage">' + (def.group === 'calm' ? 'Calm game · take your time' : 'Skill game · no luck, just you') + '</span>' +
+    '<h1 class="giant">' + esc(def.title ? def.title() : def.name) + '</h1>' +
+    '<p class="lede">' + def.lede + '</p>';
+  html += arcadeBalanceCard();
+  html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">' + esc(def.bestLabel || 'Best') + '</span>' +
+    '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' ' + esc(def.unit) + '</div></div></div></div>';
+  var wr = def.wardrobe || [];
+  for (var i = 0; i < wr.length; i++) html += customGrid(wr[i].title, wr[i].list, wr[i].get(), best, def.id + ':' + i);
+  html += '<div class="card sprout-wrap game-wrap-' + def.id + '" id="' + def.id + '-wrap" hidden>' +
+    '<canvas id="' + def.id + '-canvas" class="sprout-canvas game-canvas"></canvas>' +
+    '<div class="sprout-over" id="' + def.id + '-over" hidden></div>' +
+    (def.extraHtml ? def.extraHtml() : '') + '</div>';
+  html += arcadeStartCard(def.id, def.emoji, def.ready ? def.ready() : 'Ready?', def.id + '-start-card');
+  sec.innerHTML = html;
+  wireArcadeBack(sec);
+  wireCustom(sec, function (spec) {
+    var parts = spec.split(':'); // gameId:slot:optionId
+    var slot = wr[Number(parts[1])];
+    if (!slot) return;
+    var opt = colorOptById(slot.list, parts[2]);
+    if (best >= opt.at) { slot.set(opt.id); saveState(); renderGame(); }
+  });
+  var start = el(def.id + '-start-card-btn');
+  if (start && !start.disabled) start.addEventListener('click', function () { def.start(false); });
 }
 
 function renderArcadeMenu(sec) {
@@ -3916,18 +3202,24 @@ function renderArcadeMenu(sec) {
     '<p class="lede">Spend the coins you earned from your adhkar, plus your arcade time. Each attempt costs ' +
     GAME_COST + ' coins and needs time on the clock — every 10 dhikr in Practice earns 1:00. Every game also has a free 30-second warm-up.</p>';
   html += arcadeBalanceCard();
-  html += '<div class="arcade-grid">';
-  for (var i = 0; i < ARCADE_GAMES.length; i++) {
-    (function (gm) {
-      var best = arcadeHigh(gm.id);
-      var unit = (gm.id === 'sprout' || gm.id === 'flip') ? 'm' : 'pts';
-      html += '<div class="card arcade-card">' + arcadeIconHtml(gm, 64) +
-        '<h3>' + esc(gm.name) + '</h3><p class="muted">' + esc(gm.tag) + '</p>' +
-        '<div class="arcade-best">Best: <b>' + fmtNum(best) + '</b> ' + unit + '</div>' +
-        '<button class="btn-gold" data-arcade-open="' + gm.id + '">Play · ' + GAME_COST + ' 🪙</button></div>';
-    })(ARCADE_GAMES[i]);
+  var shelves = [['action', 'Action shelf', 'Quick reflexes, short runs'], ['calm', 'Calm shelf', 'Puzzles and gentle tending — take your time']];
+  for (var sh = 0; sh < shelves.length; sh++) {
+    var games = ARCADE_GAMES.filter(function (g) { return (g.group || 'action') === shelves[sh][0]; });
+    if (!games.length) continue;
+    html += '<div class="arcade-shelf"><h2 class="arcade-shelf-title">' + shelves[sh][1] +
+      ' <small>' + shelves[sh][2] + '</small></h2><div class="arcade-grid">';
+    for (var i = 0; i < games.length; i++) {
+      (function (gm) {
+        var best = arcadeHigh(gm.id);
+        var unit = gm.unit || 'pts';
+        html += '<div class="card arcade-card">' + arcadeIconHtml(gm, 64) +
+          '<h3>' + esc(gm.name) + '</h3><p class="muted">' + esc(gm.tag) + '</p>' +
+          '<div class="arcade-best">Best: <b>' + fmtNum(best) + '</b> ' + esc(unit) + '</div>' +
+          '<button class="btn-gold" data-arcade-open="' + gm.id + '">Play · ' + GAME_COST + ' 🪙</button></div>';
+      })(games[i]);
+    }
+    html += '</div></div>';
   }
-  html += '</div>';
   sec.innerHTML = html;
   var gos = sec.querySelectorAll('[data-go]');
   for (var g = 0; g < gos.length; g++) {
@@ -3955,117 +3247,6 @@ function wireArcadeBack(sec) {
   for (var g = 0; g < gos.length; g++) {
     (function (b) { b.addEventListener('click', function () { showScreen(b.getAttribute('data-go')); }); })(gos[g]);
   }
-}
-
-function renderSproutScreen(sec) {
-  var skin = sproutSkin();
-  var eq = sproutCostumeById(S.sproutEquipped);
-  var best = arcadeHigh('sprout');
-  var html = arcadeBackBtn() +
-    '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
-    '<h1 class="giant">' + esc(skin.name) + '</h1>' +
-    '<p class="lede">Your companion bounces on its own — press and slide left or right to steer. ' +
-    'Quick-tap for one bonus jump per bounce. Watch for moving and breakable platforms, springs, and jetpacks!</p>';
-  html += arcadeBalanceCard();
-  html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best climb</span>' +
-    '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' m</div></div></div></div>';
-  html += customGrid('Sprout&rsquo;s wardrobe', SPROUT_COSTUMES, S.sproutEquipped, best, 'sprout:costume');
-  html += '<div class="card sprout-wrap" id="sprout-wrap" hidden>' +
-    '<canvas id="sprout-canvas" class="sprout-canvas game-canvas"></canvas>' +
-    '<div class="sprout-over" id="sprout-over" hidden></div></div>';
-  html += arcadeStartCard('sprout', eq.emoji, 'Ready, ' + esc(eq.name) + '?', 'sprout-start-card');
-  sec.innerHTML = html;
-  wireArcadeBack(sec);
-  wireCustom(sec, function (spec) {
-    var parts = spec.split(':');
-    var c = sproutCostumeById(parts[2]);
-    if (best >= c.at) { S.sproutEquipped = c.id; saveState(); renderGame(); }
-  });
-  var start = el('sprout-start-card-btn');
-  if (start && !start.disabled) start.addEventListener('click', startSproutRun);
-}
-
-function renderFlipScreen(sec) {
-  var best = arcadeHigh('flip');
-  var fc = S.flipCustom;
-  var html = arcadeBackBtn() +
-    '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
-    '<h1 class="giant">🌀 Flip Runner</h1>' +
-    '<p class="lede">Your runner sprints on their own — <b>tap anywhere to flip gravity</b> and run on the ceiling. ' +
-    'Only one side has a gap at a time, so a flip always saves you. Spikes appear from 200 m. New shirt, shoe, and hat styles unlock every 1,000 m of best distance.</p>';
-  html += arcadeBalanceCard();
-  html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best run</span>' +
-    '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' m</div></div></div></div>';
-  html += customGrid('Shirts', FLIP_SHIRTS, fc.shirt, best, 'flip:shirt');
-  html += customGrid('Shoes', FLIP_SHOES, fc.shoes, best, 'flip:shoes');
-  html += customGrid('Hats', FLIP_HATS, fc.hat, best, 'flip:hat');
-  html += '<div class="card sprout-wrap" id="flip-wrap" hidden>' +
-    '<canvas id="flip-canvas" class="sprout-canvas game-canvas"></canvas>' +
-    '<div class="sprout-over" id="flip-over" hidden></div></div>';
-  html += arcadeStartCard('flip', '🌀', 'Ready to run?', 'flip-start-card');
-  sec.innerHTML = html;
-  wireArcadeBack(sec);
-  wireCustom(sec, function (spec) {
-    var parts = spec.split(':'); // flip:shirt:fs-gold
-    var slot = parts[1], id = parts[2];
-    var list = slot === 'shirt' ? FLIP_SHIRTS : slot === 'shoes' ? FLIP_SHOES : FLIP_HATS;
-    var opt = flipOptById(list, id);
-    if (best >= opt.at) { S.flipCustom[slot] = id; saveState(); renderGame(); }
-  });
-  var start = el('flip-start-card-btn');
-  if (start && !start.disabled) start.addEventListener('click', startFlipRun);
-}
-
-function renderFireflyScreen(sec) {
-  var best = arcadeHigh('firefly');
-  var html = arcadeBackBtn() +
-    '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
-    '<h1 class="giant">✨ Firefly Flight</h1>' +
-    '<p class="lede"><b>Tap anywhere to flap</b> through the garden arches — one point per arch. ' +
-    'The arches narrow and speed up as you score. New glow colors unlock at score milestones.</p>';
-  html += arcadeBalanceCard();
-  html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best flight</span>' +
-    '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' arches</div></div></div></div>';
-  html += customGrid('Glow colors', FIREFLY_GLOWS, S.fireflyGlow, best, 'firefly:glow');
-  html += '<div class="card sprout-wrap" id="firefly-wrap" hidden>' +
-    '<canvas id="firefly-canvas" class="sprout-canvas game-canvas"></canvas>' +
-    '<div class="sprout-over" id="firefly-over" hidden></div></div>';
-  html += arcadeStartCard('firefly', '✨', 'Ready to fly?', 'firefly-start-card');
-  sec.innerHTML = html;
-  wireArcadeBack(sec);
-  wireCustom(sec, function (spec) {
-    var id = spec.split(':')[2];
-    var opt = colorOptById(FIREFLY_GLOWS, id);
-    if (best >= opt.at) { S.fireflyGlow = id; saveState(); renderGame(); }
-  });
-  var start = el('firefly-start-card-btn');
-  if (start && !start.disabled) start.addEventListener('click', startFireflyRun);
-}
-
-function renderVineScreen(sec) {
-  var best = arcadeHigh('vine');
-  var html = arcadeBackBtn() +
-    '<span class="kicker k-sage">Skill game · no luck, just you</span>' +
-    '<h1 class="giant">🌿 Vine Snake</h1>' +
-    '<p class="lede"><b>Swipe to steer</b>, or tap the left/right side to turn. Guide your growing vine to the water drops ' +
-    'without tangling yourself — the walls stay open for your first 5 drops, and every drop speeds you up. New vine colors unlock at score milestones.</p>';
-  html += arcadeBalanceCard();
-  html += '<div class="card"><div class="row-between"><div><span class="kicker k-sage">Best vine</span>' +
-    '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(best) + ' drops</div></div></div></div>';
-  html += customGrid('Vine colors', VINE_COLORS, S.vineColor, best, 'vine:color');
-  html += '<div class="card sprout-wrap" id="vine-wrap" hidden>' +
-    '<canvas id="vine-canvas" class="sprout-canvas game-canvas"></canvas>' +
-    '<div class="sprout-over" id="vine-over" hidden></div></div>';
-  html += arcadeStartCard('vine', '🌿', 'Ready to grow?', 'vine-start-card');
-  sec.innerHTML = html;
-  wireArcadeBack(sec);
-  wireCustom(sec, function (spec) {
-    var id = spec.split(':')[2];
-    var opt = colorOptById(VINE_COLORS, id);
-    if (best >= opt.at) { S.vineColor = id; saveState(); renderGame(); }
-  });
-  var start = el('vine-start-card-btn');
-  if (start && !start.disabled) start.addEventListener('click', startVineRun);
 }
 
 /* ---------------- navigation wiring ---------------- */
@@ -4830,213 +4011,6 @@ function buddyRenameModal() {
 /* The post-game breath (which replaced the old mandatory loss gate) lives in
    js/onboarding.js: arcadeBreath / arcadeBreathOpen. */
 
-function stopBloom() {
-  if (bloomG) { try { cancelAnimationFrame(bloomG.raf); } catch (e) {} }
-  bloomG = null;
-}
-/* ================= BLOOM TENDER =================
-   Home-screen garden game (NOT in the arcade): 5 coins per 30-drop round.
-   Tap falling water drops to grow the player's own collected blooms
-   bud → sprout → bloom. 100 pts per completed bloom, own high score,
-   misses fade with no penalty, fixed seeded drop patterns (no chance). */
-var bloomG = null;
-function bloomCollected() {
-  var seen = {}, out = [], i, f, key;
-  for (i = 0; i < S.garden.length; i++) {
-    f = S.garden[i];
-    key = (f.name || '') + '|' + (f.emoji || '');
-    if (f.emoji && !seen[key]) { seen[key] = 1; out.push({ name: f.name || 'Bloom', emoji: f.emoji }); }
-  }
-  if (!out.length) {
-    var thn = themeDef(currentTheme()), an = T('awardNoun', 'bloom');
-    an = an.charAt(0).toUpperCase() + an.slice(1);
-    out.push({ name: (thn.name || 'Garden') + ' ' + an, emoji: T('defaultEmoji', '🌸') });
-  }
-  return out.slice(0, 6);
-}
-function renderBloom() {
-  var sec = el('screen-bloom');
-  if (!sec) return;
-  if (bloomG) { try { cancelAnimationFrame(bloomG.raf); } catch (e) {} bloomG = null; }
-  var html = '<button class="backlink" data-go="home">← Home</button>' +
-    '<span class="kicker k-sage">Tend your blooms</span>' +
-    '<h1 class="giant">Bloom Tender</h1>' +
-    '<p class="lede">Tap falling water drops to grow <b>your own</b> collected blooms — bud → sprout → bloom. ' +
-    '30 drops per round, 100 points per finished bloom. Misses just fade away.</p>' +
-    '<div class="card"><div class="row-between" style="align-items:center"><div>' +
-    '<span class="kicker k-sage">Best</span>' +
-    '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + fmtNum(S.bloomHigh) + ' pts</div></div>' +
-    '<button class="btn-gold" id="bloom-start">Play · ' + GAME_COST + ' 🪙</button></div>' +
-    '<p class="muted" style="margin:8px 0 0">Coins only — no arcade time needed.</p></div>' +
-    '<div class="card" id="bloom-wrap" hidden><canvas id="bloom-canvas" class="game-canvas"></canvas>' +
-    '<div id="bloom-over" hidden></div></div>';
-  sec.innerHTML = html;
-  var gos = sec.querySelectorAll('[data-go]');
-  for (var g = 0; g < gos.length; g++) {
-    (function (x) { x.addEventListener('click', function () { showScreen(x.getAttribute('data-go')); }); })(gos[g]);
-  }
-  var st = el('bloom-start');
-  if (st) st.addEventListener('click', startBloomRun);
-}
-function startBloomRun() {
-  if ((Number(S.credits) || 0) < GAME_COST) { toast('Not enough credits yet 🪙'); return; }
-  var wrap = el('bloom-wrap');
-  if (wrap) wrap.hidden = false;
-  var over = el('bloom-over');
-  if (over) over.hidden = true;
-  var setup = arcadeCanvas('bloom-wrap', 'bloom-canvas', 480);
-  if (!setup) return;
-  /* charge only once the canvas is ready */
-  S.credits = Math.max(0, (Number(S.credits) || 0) - GAME_COST);
-  S.bloomAttempts = (Number(S.bloomAttempts) || 0) + 1;
-  saveState();
-  var st = el('bloom-start');
-  if (st) st.style.display = 'none';
-  var blooms = bloomCollected();
-  var seed = (S.bloomAttempts * 2654435761 + 97) % 2147483647;
-  if (seed <= 0) seed += 2147483646;
-  /* 32-bit LCG via Math.imul: plain multiplication passed 2^53 and lost precision */
-  function rnd() { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 2147483648; }
-  var G = {
-    ctx: setup.ctx, W: setup.W, H: setup.H, canvas: setup.canvas,
-    blooms: blooms, bi: 0, stage: 0,
-    drops: [], spawned: 0, spawnT: 0, score: 0, finished: 0,
-    raf: 0, over: false, splash: null, rnd: rnd
-  };
-  bloomG = G;
-  try { wrap.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
-  setup.canvas.onpointerdown = function (e) { bloomTap(e, G); };
-  /* real frame time (capped like the arcade games), so the game runs at the
-     same speed on 60 Hz and 120 Hz screens */
-  G.last = nowMs();
-  (function loop() {
-    if (!bloomG || bloomG !== G || G.over) return;
-    var t = nowMs(), dt = (t - G.last) / 1000;
-    G.last = t;
-    if (dt > 0.05) dt = 0.05;
-    if (dt < 0) dt = 0;
-    bloomStep(G, dt);
-    bloomDraw(G);
-    G.raf = requestAnimationFrame(loop);
-  })();
-}
-function bloomSpawn(G) {
-  G.drops.push({
-    x: 34 + G.rnd() * (G.W - 68),
-    y: -24,
-    vy: 120 + G.rnd() * 90,
-    hit: 0, miss: 0
-  });
-  G.spawned++;
-}
-function bloomStep(G, dt) {
-  G.spawnT += dt;
-  if (G.spawned < 30 && G.spawnT >= 2.6) { G.spawnT = 0; bloomSpawn(G); }
-  var i, d;
-  for (i = G.drops.length - 1; i >= 0; i--) {
-    d = G.drops[i];
-    if (d.hit > 0) { d.hit += dt; if (d.hit > 0.5) G.drops.splice(i, 1); continue; }
-    if (d.miss > 0) { d.miss += dt; if (d.miss > 0.6) G.drops.splice(i, 1); continue; }
-    d.y += d.vy * dt;
-    if (d.y > G.H + 24) { d.miss = 0.001; }
-  }
-  if (G.splash && (Date.now() - G.splash > 600)) G.splash = null;
-  if (G.spawned >= 30 && !G.drops.length) bloomGameOver(G);
-}
-function bloomTap(e, G) {
-  if (!G || G.over) return;
-  var r = G.canvas.getBoundingClientRect();
-  var x = (e.clientX - r.left) * (G.W / r.width);
-  var y = (e.clientY - r.top) * (G.H / r.height);
-  for (var i = 0; i < G.drops.length; i++) {
-    var d = G.drops[i];
-    if (d.hit > 0 || d.miss > 0) continue;
-    var dx = d.x - x, dy = d.y - y;
-    if (dx * dx + dy * dy < 48 * 48) {
-      d.hit = 0.001;
-      G.splash = Date.now();
-      G.stage++;
-      if (G.stage >= 3) {
-        G.stage = 0;
-        G.finished++;
-        G.score += 100;
-        G.bi = (G.bi + 1) % G.blooms.length;
-      }
-      return;
-    }
-  }
-}
-function bloomDraw(G) {
-  var ctx = G.ctx, W = G.W, H = G.H, i, d;
-  var grd = ctx.createLinearGradient(0, 0, 0, H);
-  grd.addColorStop(0, '#16281d'); grd.addColorStop(1, '#0b100e');
-  ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, W, H);
-  // current bloom at the bottom
-  var b = G.blooms[G.bi % G.blooms.length];
-  var face = G.stage === 0 ? '🌱' : (G.stage === 1 ? '🌿' : b.emoji);
-  var fs = G.stage === 0 ? 40 : (G.stage === 1 ? 52 : 76);
-  ctx.font = fs + 'px serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(face, W / 2, H - 90);
-  ctx.font = '600 14px sans-serif';
-  ctx.fillStyle = '#cfe3d4';
-  ctx.fillText(b.name + (G.stage < 2 ? ' · growing…' : ' · bloomed!'), W / 2, H - 36);
-  // drops
-  for (i = 0; i < G.drops.length; i++) {
-    d = G.drops[i];
-    if (d.hit > 0) {
-      ctx.globalAlpha = Math.max(0, 1 - d.hit * 2);
-      ctx.font = '30px serif';
-      ctx.fillText('💦', d.x, d.y);
-      ctx.globalAlpha = 1;
-    } else if (d.miss > 0) {
-      ctx.globalAlpha = Math.max(0, 0.7 - d.miss);
-      ctx.font = '26px serif';
-      ctx.fillText('💧', d.x, d.y);
-      ctx.globalAlpha = 1;
-    } else {
-      ctx.font = '28px serif';
-      ctx.fillText('💧', d.x, d.y);
-    }
-  }
-  // HUD
-  ctx.font = '700 18px sans-serif';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillStyle = '#ffe9a8';
-  ctx.fillText('✨ ' + G.score, 14, 12);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#9db8a4';
-  ctx.fillText('💧 ' + Math.min(30, G.spawned) + '/30', W - 14, 12);
-}
-function bloomGameOver(G) {
-  if (G.over) return;
-  G.over = true;
-  if (bloomG === G) bloomG = null;
-  G.canvas.onpointerdown = null;
-  var isBest = false;
-  if (G.score > (Number(S.bloomHigh) || 0)) { S.bloomHigh = G.score; isBest = true; }
-  saveState();
-  var over = el('bloom-over');
-  if (!over) return;
-  var canAfford = (Number(S.credits) || 0) >= GAME_COST;
-  over.innerHTML = '<div class="sprout-result"><div style="font-size:2.6rem">🌸</div>' +
-    '<h2>' + (isBest ? 'New best!' : 'Round over!') + '</h2>' +
-    '<div class="sprout-score">' + fmtNum(G.score) + ' <small style="font-size:1rem;color:var(--sage)">pts</small></div>' +
-    '<p class="muted">' + G.finished + ' blooms finished · Best: ' + fmtNum(S.bloomHigh) + ' pts</p>' +
-    '<div class="btn-row" style="justify-content:center">' +
-    '<button class="btn-gold" id="bloom-again"' + (canAfford ? '' : ' disabled') + '>' +
-    (canAfford ? 'Play again · ' + GAME_COST + ' 🪙' : 'Need ' + GAME_COST + ' 🪙 to play') + '</button>' +
-    '<button class="btn-ghost" id="bloom-done">Done</button></div></div>';
-  over.hidden = false;
-  var ag = el('bloom-again');
-  if (ag && canAfford) ag.addEventListener('click', startBloomRun);
-  var dn = el('bloom-done');
-  if (dn) dn.addEventListener('click', function () { showScreen('home'); });
-  if (isBest) {
-    try { celebrate({ emoji: '🌸', title: 'New best tending!', sub: fmtNum(G.score) + ' points — alhamdulillah!' }); } catch (e) {}
-  }
-}
 
 /* time-with-buddy: accrues on home + companion screens (hidden treasure milestones) */
 var buddyScreenT0 = 0;
