@@ -662,13 +662,16 @@ var S = {
   flipCustom: safeGet('dg_flip_custom', null),       // {shirt,shoes,hat} ids
   fireflyGlow: safeGet('dg_firefly_glow', 'fg-gold'),
   vineColor: safeGet('dg_vine_color', 'vc-green'),
-  rhythmLevel: safeGet('dg_rhythm_level', 'expert'), // checklist level id
+  rhythmLevel: safeGet('dg_rhythm_level', 'beginner'), // checklist level id (new players start at beginner)
   audioListened: safeGet('dg_audio_listened_v2', {}),   // {YYYY-MM-DD:{itemId:1}} — relocks daily
   prayerCache: safeGet('dg_prayer_cache', null),      // {date,lat,lon,fajr,maghrib} ISO strings
   arcadeTime: (function () { var t = safeGet('dg_arcade_time', 0); return (typeof t === 'number' && t >= 0) ? Math.floor(t) : 0; })(),
   buddy: safeGet('dg_buddy', null),                       // companion state (normalized below)
   bloomHigh: (function () { var h = safeGet('dg_bloom_high', 0); return (typeof h === 'number' && h >= 0) ? Math.floor(h) : 0; })(),
-  bloomAttempts: (function () { var n = safeGet('dg_bloom_attempts', 0); return (typeof n === 'number' && n >= 0) ? Math.floor(n) : 0; })()
+  bloomAttempts: (function () { var n = safeGet('dg_bloom_attempts', 0); return (typeof n === 'number' && n >= 0) ? Math.floor(n) : 0; })(),
+  /* new-player flow: welcome done, starter coins given, first post-game
+     breath seen, earning sheet seen, early keepsakes, dhikr coins per day */
+  flow: safeGet('dg_flow', null)
 };
 if (typeof S.sessions !== 'number') S.sessions = 0;
 if (typeof S.lifetime !== 'number') S.lifetime = 0;
@@ -684,7 +687,15 @@ if (SPROUT_COSTUMES.map(function (c) { return c.id; }).indexOf(S.sproutEquipped)
 if (!S.arcadeHigh || typeof S.arcadeHigh !== 'object' || Array.isArray(S.arcadeHigh)) S.arcadeHigh = {};
 if (!S.arcadeAttempts || typeof S.arcadeAttempts !== 'object' || Array.isArray(S.arcadeAttempts)) S.arcadeAttempts = {};
 if (!S.flipCustom || typeof S.flipCustom !== 'object') S.flipCustom = { shirt: 'fs-white', shoes: 'fsh-brown', hat: 'fh-none' };
-if (['beginner', 'beginner-na', 'intermediate', 'expert'].indexOf(S.rhythmLevel) === -1) S.rhythmLevel = 'expert';
+if (['beginner', 'beginner-na', 'intermediate', 'expert'].indexOf(S.rhythmLevel) === -1) S.rhythmLevel = 'beginner';
+if (!S.flow || typeof S.flow !== 'object' || Array.isArray(S.flow)) {
+  /* players who already have progress skip the welcome */
+  var hadProgress = (Number(S.lifetime) || 0) > 0 || (Number(S.sessions) || 0) > 0 || (Number(S.credits) || 0) > 0 ||
+    !!(safeGet('dg_buddy', null) && Number(safeGet('dg_buddy', null).tapTotal) > 0);
+  S.flow = { welcomed: hadProgress, starterGiven: hadProgress, gateSeen: hadProgress, earnSeen: hadProgress, keepsakes: hadProgress ? { sprout: true, leaf: true } : {}, dhikrCoins: {} };
+}
+if (!S.flow.keepsakes || typeof S.flow.keepsakes !== 'object') S.flow.keepsakes = {};
+if (!S.flow.dhikrCoins || typeof S.flow.dhikrCoins !== 'object' || Array.isArray(S.flow.dhikrCoins)) S.flow.dhikrCoins = {};
 if (!S.audioListened || typeof S.audioListened !== 'object' || Array.isArray(S.audioListened)) S.audioListened = {};
 
 function saveState() {
@@ -719,6 +730,7 @@ function saveState() {
   safeSet('dg_buddy', S.buddy);
   safeSet('dg_bloom_high', S.bloomHigh);
   safeSet('dg_bloom_attempts', S.bloomAttempts);
+  safeSet('dg_flow', S.flow);
 }
 
 /* ---------------- prayer times: Muslim World League solar math ----------------
@@ -1352,7 +1364,26 @@ function nextMilestoneFor(dh) {
   return bestC;
 }
 
+/* new players see the nearest early keepsake (10 → first sprout, 33 → first
+   leaf) instead of a bloom that is still ~100 dhikr away */
+function earlyGoalHtml() {
+  var taps = Number(buddy().tapTotal) || 0;
+  var goal = !S.flow.keepsakes.sprout && taps < KEEPSAKES.sprout ? { id: 'sprout', at: KEEPSAKES.sprout, emoji: '🌱', name: 'Your first sprout', sub: 'Every dhikr counts toward it' }
+    : (!S.flow.keepsakes.leaf && taps < KEEPSAKES.leaf ? { id: 'leaf', at: KEEPSAKES.leaf, emoji: '🍃', name: 'Your first leaf', sub: 'Your companion grows a level every 33 dhikr' } : null);
+  if (!goal) return '';
+  var pct = Math.min(100, (taps / goal.at) * 100);
+  return '<div class="card"><span class="kicker k-gold">Next reward</span>' +
+    '<div class="nr-card"><div class="nr-ico">' + goal.emoji + '</div>' +
+    '<div class="nr-body"><h3>' + esc(goal.name) + '</h3>' +
+    '<div class="nr-sub">' + fmtNum(taps) + ' / ' + goal.at + ' dhikr &middot; ' + fmtNum(goal.at - taps) + ' to go</div>' +
+    '<div class="nr-rarity">' + esc(goal.sub) + '</div></div>' +
+    '<button class="nr-go" data-go="practice">Go</button></div>' +
+    '<div class="pbar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+    '<div class="pbar-label"><span>' + fmtNum(taps) + '</span><span>' + goal.at + '</span></div></div>';
+}
 function renderNextReward() {
+  var early = earlyGoalHtml();
+  if (early) return early;
   var nr = nextRewardInfo();
   if (!nr) {
     return '<div class="card"><span class="kicker k-gold">Next reward</span>' +
@@ -1555,8 +1586,8 @@ function homeArcadePanel() {
     '<div><span class="kicker k-gold">Spend your adhkar credits</span>' +
     '<h2 style="margin:4px 0 0">Arcade</h2></div>' +
     '<div style="display:flex;gap:8px;align-items:center">' +
-    '<span class="coin-badge"><b>' + fmtNum(S.credits) + '</b><small>coins</small></span>' +
-    '<span class="coin-badge"><b>⏱ ' + arcadeTimeStr(S.arcadeTime) + '</b><small>time</small></span></div></div>' +
+    '<button class="coin-badge" data-earn aria-label="Coins: ' + fmtNum(S.credits) + '. How earning works"><b>' + fmtNum(S.credits) + '</b><small>coins</small></button>' +
+    '<button class="coin-badge" data-earn aria-label="Arcade time: ' + arcadeTimeStr(S.arcadeTime) + '. How earning works"><b>⏱ ' + arcadeTimeStr(S.arcadeTime) + '</b><small>time</small></button></div></div>' +
     '<div class="arcade-grid">';
   for (var i = 0; i < ARCADE_GAMES.length; i++) {
     (function (gm) {
@@ -1600,10 +1631,7 @@ function renderHome() {
   html += '<div class="home-head home-band"><h1 class="giant">Home</h1>' +
     '<span class="today-badge">' + fmtNum(todayCount()) + '<small>today</small></span></div>';
 
-  // theme picker — right below the header
-  html += themePickerCard();
-
-  // companion environment hero — buddy standing in the selected theme
+  // companion hero with the primary "Count dhikr" action
   try { html += buddyEnvHeroHtml(); } catch (e) { /* buddy optional */ }
 
   // while-you-were-away (offline maturation notice)
@@ -1615,10 +1643,16 @@ function renderHome() {
       esc(String(away.length)) + ' ' + esc(awayUnit) + ': ' + names + more + '</div>';
   }
 
-  // getting started — directly above the garden box
-  html += gettingStartedCard();
+  // next reward (early keepsakes first for new players)
+  html += renderNextReward();
 
-  // garden hero (stats + tend button; the environment scene now lives in the companion hero above)
+  // arcade picker
+  html += homeArcadePanel();
+
+  // daily rhythm preview
+  html += dailyPreview();
+
+  // garden summary
   html += '<section class="card garden-hero"><span class="kicker k-sage">' + esc(T('heroKicker', 'Your garden')) + '</span>' +
     '<h2 class="hero-title">' + esc(T('heroTitle', 'What you remember, grows.')) + '</h2>' +
     '<div class="hero-lines"><div><b>' + discovered + '/' + totalKeys + '</b> ' + esc(T('milestoneUnit', 'milestone blooms')) + '</div>' +
@@ -1628,20 +1662,15 @@ function renderHome() {
     '<div class="stat"><b>' + practiced + '</b><span>phrases</span></div></div>' +
     '<button class="btn-gold btn-block" data-go-bloom style="margin-top:12px">Tend your blooms 🌸</button></section>';
 
-  // next reward
-  html += renderNextReward();
-
-  // daily rhythm preview
-  html += dailyPreview();
-
-  // arcade picker
-  html += homeArcadePanel();
-
-  // explore grid
-  html += sectionGrid();
-
-  // herbarium preview
-  html += herbariumPreview();
+  // the rest: folded away for new players (fewer than 3 sessions) so Home
+  // leads with one action; open for everyone else
+  var extras = gettingStartedCard() + sectionGrid() + herbariumPreview() + themePickerCard();
+  if ((Number(S.sessions) || 0) < 3) {
+    html += '<details class="card home-more"><summary><span><span class="kicker k-sage">When you are ready</span>' +
+      '<h2 style="margin:4px 0 0">More to explore</h2></span></summary>' + extras + '</details>';
+  } else {
+    html += sectionGrid() + herbariumPreview() + themePickerCard() + gettingStartedCard();
+  }
 
   // atmosphere
   html += atmosphereCard(now, np, season, hijri);
@@ -1707,13 +1736,21 @@ function requestLocation(after) {
 }
 
 /* ---------------- PRACTICE ---------------- */
-var PC = { dhikrId: null, target: 33, count: 0, generalTarget: 33, generalCount: 0, milestone: 0, generalMilestone: 0, lvMilestone: 0, generalLvMilestone: 0, lastTap: 0, generalLastTap: 0, segStart: 0, generalSegStart: 0, slowHintAt: 0 };
+var PC = { dhikrId: null, target: 33, count: 0, generalTarget: 33, generalCount: 0, milestone: 0, generalMilestone: 0, lvMilestone: 0, generalLvMilestone: 0, lastTap: 0, generalLastTap: 0, segStart: 0, generalSegStart: 0, slowHintAt: 0,
+  miniCount: 0, miniMilestone: 0, miniLvMilestone: 0, miniLastTap: 0, miniSegStart: 0 };
+/* PC field names for each counter: 'phrase' (Practice), 'general', and
+   'mini' (the welcome counter and the post-game breath) */
+function pcKeys(which) {
+  if (which === 'general') return { count: 'generalCount', m: 'generalMilestone', lv: 'generalLvMilestone', last: 'generalLastTap', seg: 'generalSegStart' };
+  if (which === 'mini') return { count: 'miniCount', m: 'miniMilestone', lv: 'miniLvMilestone', last: 'miniLastTap', seg: 'miniSegStart' };
+  return { count: 'count', m: 'milestone', lv: 'lvMilestone', last: 'lastTap', seg: 'segStart' };
+}
 
 /* Tap integrity: at least 1 second must pass between counted taps.
    Faster taps are ignored (with a subtle hint); the first tap always counts. */
 function tapPaced(which) {
   var now = Date.now();
-  var key = which === 'general' ? 'generalLastTap' : 'lastTap';
+  var key = pcKeys(which).last;
   var last = PC[key] || 0;
   if (last && now - last < 1000) {
     if (now - (PC.slowHintAt || 0) > 2500) {
@@ -1723,27 +1760,30 @@ function tapPaced(which) {
     return false;
   }
   PC[key] = now;
-  var sk = which === 'general' ? 'generalSegStart' : 'segStart';
+  var sk = pcKeys(which).seg;
   if (!PC[sk]) PC[sk] = now; // segment timer starts on the first counted tap
   return true;
 }
 function tapReset(which) {
-  if (which === 'general') { PC.generalCount = 0; PC.generalMilestone = 0; PC.generalLvMilestone = 0; PC.generalLastTap = 0; PC.generalSegStart = 0; }
+  if (which === 'mini') { PC.miniCount = 0; PC.miniMilestone = 0; PC.miniLvMilestone = 0; PC.miniLastTap = 0; PC.miniSegStart = 0; }
+  else if (which === 'general') { PC.generalCount = 0; PC.generalMilestone = 0; PC.generalLvMilestone = 0; PC.generalLastTap = 0; PC.generalSegStart = 0; }
   else { PC.count = 0; PC.milestone = 0; PC.lvMilestone = 0; PC.lastTap = 0; PC.segStart = 0; }
 }
 
 /* Milestone bundle (the chat app's economy): every 10 dhikr on phrase OR
    general counters grants ONE bundle via a single celebratory pop-up —
-   +60s arcade time and +10 buddy snacks. No saving required. Credits now
-   come only from the morning/evening checklist. 1-second tap pacing
+   +60s arcade time and +10 buddy snacks. No saving required. Coins come
+   from the morning/evening checklist and awardDhikrCoin (1 per 33 dhikr,
+   capped daily). 1-second tap pacing
    (tapPaced) is the enforcement — faster taps are ignored. Companion levels
    stay on 33s (see awardLevelMilestone). */
-function awardMilestoneBundle(which) {
+function awardMilestoneBundle(which, quiet) {
   buddy(); // ensure buddy state exists
-  var n = which === 'general' ? PC.generalCount : PC.count;
-  var key = which === 'general' ? 'generalMilestone' : 'milestone';
+  var pk = pcKeys(which);
+  var n = PC[pk.count];
+  var key = pk.m;
   var m = Math.floor(n / 10);
-  if (m <= (PC[key] || 0)) return;
+  if (m <= (PC[key] || 0)) return null;
   PC[key] = m;
   // award the bundle
   var timeNote = '';
@@ -1755,12 +1795,38 @@ function awardMilestoneBundle(which) {
   S.arcadeTime = newTime;
   var bd = buddy();
   bd.snacks = (Number(bd.snacks) || 0) + 10;
+  var sprout = keepsakeReached('sprout', 10);
   saveState();
+  var award = { time: 60, snacks: 10, timeNote: timeNote, sprout: sprout };
+  if (quiet) return award;
   celebrate({
-    emoji: '🎉',
-    title: fmtNum(m * 10) + ' dhikr — mashaAllah!',
-    sub: '+1:00 arcade time ⏱' + timeNote + ' · +10 snacks 🍯'
+    emoji: sprout ? '🌱' : '🎉',
+    title: sprout ? 'Your first sprout!' : fmtNum(m * 10) + ' dhikr — mashaAllah!',
+    sub: (sprout ? 'Your first 10 dhikr made something grow. ' : '') + '+1:00 arcade time ⏱' + timeNote + ' · +10 snacks 🍯'
   });
+  return award;
+}
+/* early keepsakes: one-time moments well before the first bloom at 100.
+   'sprout' at 10 lifetime dhikr, 'leaf' at 33 (the first companion level). */
+var KEEPSAKES = { sprout: 10, leaf: 33 };
+function keepsakeReached(id, at) {
+  if (S.flow.keepsakes[id]) return false;
+  if ((Number(buddy().tapTotal) || 0) < at) return false;
+  S.flow.keepsakes[id] = Date.now();
+  return true;
+}
+/* second coin faucet: 1 coin per 33 dhikr, up to DHIKR_COIN_CAP a day, so any
+   day with any dhikr earns arcade attempts (not only completed checklists) */
+var DHIKR_COIN_CAP = 10;
+function awardDhikrCoin() {
+  var day = todayKey(), dc = S.flow.dhikrCoins;
+  var got = Number(dc[day]) || 0;
+  if (got >= DHIKR_COIN_CAP) return 0;
+  dc[day] = got + 1;
+  var keys = Object.keys(dc);
+  if (keys.length > 14) { keys.sort(); for (var i = 0; i < keys.length - 14; i++) delete dc[keys[i]]; }
+  S.credits = (Number(S.credits) || 0) + 1;
+  return 1;
 }
 
 /* Companion levels stay on 33s: 1 level per 33 Practice dhikr per counting
@@ -1768,9 +1834,10 @@ function awardMilestoneBundle(which) {
    active when the 33-segment began). Brief level-up notice. */
 function awardLevelMilestone(which) {
   buddy(); // ensure buddy state exists
-  var n = which === 'general' ? PC.generalCount : PC.count;
-  var key = which === 'general' ? 'generalLvMilestone' : 'lvMilestone';
-  var sk = which === 'general' ? 'generalSegStart' : 'segStart';
+  var pk = pcKeys(which);
+  var n = PC[pk.count];
+  var key = pk.lv;
+  var sk = pk.seg;
   var m = Math.floor(n / 33);
   if (m <= (PC[key] || 0)) return;
   PC[key] = m;
@@ -1782,10 +1849,16 @@ function awardLevelMilestone(which) {
   var radiant = bd.radiantDay === todayKey() && (Number(bd.radiantSince) || 0) < segStart;
   var lvGain = radiant ? 2 : 1;
   var gained = buddyGainLevels(lvGain);
+  var coin = awardDhikrCoin();
+  var leaf = keepsakeReached('leaf', 33);
   buddyCheckTreasures();
   saveState();
+  if (leaf) {
+    celebrate({ emoji: '🍃', title: 'Your first leaf!', sub: buddy().name + ' reached level ' + fmtNum(buddy().level) + '. Every 33 dhikr grows a level' + (coin ? ' and earns a coin 🪙' : '') + '.' });
+  } else if (gained > 0 || coin) {
+    toast((gained > 0 ? '+' + gained + ' companion level 🌱 · Level ' + fmtNum(buddy().level) + ' of 500' : '') + (coin ? (gained > 0 ? ' · ' : '') + '+1 🪙' : ''));
+  }
   if (gained > 0) {
-    toast('+' + gained + ' companion level 🌱 · Level ' + fmtNum(buddy().level) + ' of 500');
     var lc = buddyVisibleChar();
     if (lc) { buddyPlayAnim(lc, 'buddy-alevel'); buddyFx(lc, ['✨', '🌟', '💛'], 10, 'burst'); }
   }
@@ -2777,13 +2850,13 @@ function renderGettingStarted() {
   }
   // your companion — how to treat and care for the buddy
   html += '<span class="kicker k-gold" style="margin-top:18px">Your companion</span>';
-  html += gsInfoCard('🟢', 'Meet your buddy', 'Your companion grows with your lifetime dhikr — 500 levels across 10 stages, from Newborn to Celestial. It never gets sick and never fades; if you are away a few days it just gets sleepy and misses you.');
+  html += gsInfoCard('🟢', 'Meet your buddy', 'Your companion grows a level for every 33 dhikr you count in Practice (two on a Radiant Day) — 500 levels across 10 stages, from Newborn to Celestial. It never gets sick and never fades; if you are away a few days it just gets sleepy and misses you.');
   html += gsInfoCard('🍪', 'Treats and care', 'Every 10 dhikr earns +10 snacks. Feeding spends 10 snacks for a fun cosmetic puff-up — your buddy grows from dhikr, not from snacks. Give it a water, polish, or brush rub, pick 1-hour treat effects, tuck it in at night, or play star fetch together.');
   html += gsInfoCard('🎁', 'Treasures', 'Secret cosmetic gifts appear as you remember and spend time with your buddy — hats, accessories, and styles, each revealed once and never repeated. Your gold cap is yours from the start and can be put on or taken off anytime.');
   // arcade — how the economy works
   html += '<span class="kicker k-gold" style="margin-top:18px">Arcade</span>';
-  html += gsInfoCard('🪙', 'Earning coins and time', 'Complete the morning or evening adhkar checklist to earn coins. Every 10 dhikr in Practice also earns +1:00 of arcade time and +10 snacks — saved time caps at 30:00.');
-  html += gsInfoCard('🎮', 'Playing', 'Each game attempt costs 5 coins and needs time on the clock. Time ticks down while you play — at zero the attempt ends so you can go earn more. If you lose, a short 10-tap dhikr gate opens the next game; gate taps are pure remembrance and earn nothing.');
+  html += gsInfoCard('🪙', 'Earning coins and time', 'Tick items on the morning or evening adhkar checklist to earn coins, and get 1 coin for every 33 dhikr in Practice (up to ' + DHIKR_COIN_CAP + ' a day). Every 10 dhikr also earns +1:00 of arcade time and +10 snacks — saved time caps at 30:00 and never expires.');
+  html += gsInfoCard('🎮', 'Playing', 'Each game attempt costs 5 coins and needs time on the clock. Time ticks down while you play — at zero the attempt ends so you can go earn more. Between games you can take a breath with 10 dhikr — it is optional, and those taps count toward time, snacks and your companion like any others.');
   html += '<div class="card" style="text-align:center"><button class="btn-gold" id="gs-go">Open Practice 📿</button></div>';
   sec.innerHTML = html;
   var b = el('gs-go');
@@ -2972,7 +3045,9 @@ function arcadeOverHtml(gameId, score, unit, isBest, extraHtml) {
     '<div class="btn-row" style="justify-content:center">' +
     '<button class="btn-gold" data-again="' + gameId + '"' + (canPlay ? '' : ' disabled') + '>' +
     (canPlay ? 'Play again · ' + GAME_COST + ' 🪙' : needMsg) + '</button>' +
-    '<button class="btn-ghost" data-done>Done</button></div></div>';
+    '<button class="btn-ghost" data-done>Done</button></div>' +
+    (S.flow.gateSeen ? '<button class="btn-ghost btn-breath" data-breath>🤲 Take a breath · 10 dhikr</button>' : '') +
+    '</div>';
 }
 function wireArcadeOver(overEl, startFn) {
   if (!overEl) return;
@@ -2980,6 +3055,8 @@ function wireArcadeOver(overEl, startFn) {
   if (again && !again.disabled) again.addEventListener('click', startFn);
   var done = overEl.querySelector('[data-done]');
   if (done) done.addEventListener('click', function () { arcadeScreen = 'menu'; renderGame(); });
+  var br = overEl.querySelector('[data-breath]');
+  if (br) br.addEventListener('click', function () { arcadeBreathOpen(false); });
 }
 function arcadeUnlockLines(lists, oldBest, newBest) {
   var html = '';
@@ -3027,7 +3104,8 @@ function arcadeBalanceCard() {
     '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + arcadeTimeStr(S.arcadeTime) + '</div></div>' +
     '<div style="text-align:right"><span class="kicker k-sage">Per attempt</span>' +
     '<div style="font-size:1.6rem;font-weight:900;color:var(--cream)">' + GAME_COST + ' 🪙</div></div></div>' +
-    '<p class="muted" style="margin:8px 0 0">Earn coins from morning &amp; evening adhkar — and 1:00 of arcade time for every 10 dhikr in Practice. Each attempt needs coins <i>and</i> time.</p></div>';
+    '<p class="muted" style="margin:8px 0 0">Coins come from morning &amp; evening adhkar and every 33 dhikr; arcade time from every 10 dhikr. Each attempt needs coins <i>and</i> time. ' +
+    '<button class="link-arrow" data-earn>How earning works &rarr;</button></p></div>';
 }
 function arcadeStartCard(gameId, emoji, readyText, startId) {
   var canAfford = (Number(S.credits) || 0) >= GAME_COST;
@@ -3042,7 +3120,7 @@ function arcadeStartCard(gameId, emoji, readyText, startId) {
     '<p class="muted">' + readyText + '</p>' +
     '<button class="btn-gold" id="' + startId + '-btn"' + (canPlay ? '' : ' disabled') + '>' +
     (canPlay ? 'Start · ' + GAME_COST + ' 🪙' : needMsg) + '</button>' +
-    (canPlay ? '' : '<p class="muted" style="margin-top:8px">Complete morning &amp; evening adhkar to earn coins.</p>') +
+    (canPlay ? '' : '<p class="muted" style="margin-top:8px">Earn coins from morning &amp; evening adhkar and every 33 dhikr in Practice. <button class="link-arrow" data-earn>How earning works</button></p>') +
     '</div>';
 }
 
@@ -3245,7 +3323,7 @@ function sproutGameOver(G) {
     try { celebrate({ emoji: '🧗', title: 'New best climb!', sub: 'You reached ' + fmtNum(G.score) + ' m — alhamdulillah!' }); } catch (e) {}
   }
   arcadeRunEnd();
-  arcadeLossGate();
+  arcadeBreath(isBest);
 }
 
 function startSproutRun() {
@@ -3466,7 +3544,7 @@ function flipGameOver(G) {
     try { celebrate({ emoji: '🌀', title: 'New best run!', sub: 'You ran ' + fmtNum(G.score) + ' m — alhamdulillah!' }); } catch (e) {}
   }
   arcadeRunEnd();
-  arcadeLossGate();
+  arcadeBreath(isBest);
 }
 function startFlipRun() {
   var attempt = arcadeStartDeduct('flip');
@@ -3650,7 +3728,7 @@ function fireflyGameOver(G) {
     try { celebrate({ emoji: '✨', title: 'New best flight!', sub: fmtNum(G.score) + ' arches — alhamdulillah!' }); } catch (e) {}
   }
   arcadeRunEnd();
-  arcadeLossGate();
+  arcadeBreath(isBest);
 }
 
 /* ---------------- VINE SNAKE (classic snake) ----------------
@@ -3751,7 +3829,7 @@ function vineGameOver(G) {
     try { celebrate({ emoji: '🌿', title: 'New best vine!', sub: fmtNum(G.score) + ' drops — alhamdulillah!' }); } catch (e) {}
   }
   arcadeRunEnd();
-  arcadeLossGate();
+  arcadeBreath(isBest);
 }
 function startVineRun() {
   var attempt = arcadeStartDeduct('vine');
@@ -3835,7 +3913,7 @@ function renderArcadeMenu(sec) {
   var html = '<button class="backlink" data-go="home">← Home</button>' +
     '<span class="kicker k-sage">Skill games · no luck, just you</span>' +
     '<h1 class="giant">Arcade</h1>' +
-    '<p class="lede">Spend the coins you earned from morning &amp; evening adhkar, plus your arcade time. Each attempt costs ' +
+    '<p class="lede">Spend the coins you earned from your adhkar, plus your arcade time. Each attempt costs ' +
     GAME_COST + ' coins and needs time on the clock — every 10 dhikr in Practice earns 1:00.</p>';
   html += arcadeBalanceCard();
   html += '<div class="arcade-grid">';
@@ -3861,6 +3939,8 @@ function renderArcadeMenu(sec) {
       b.addEventListener('click', function () { arcadeScreen = b.getAttribute('data-arcade-open'); renderGame(); });
     })(opens[k]);
   }
+  /* first visit to the arcade: explain where coins and time come from */
+  if (!S.flow.earnSeen) { try { earnSheet(); } catch (e) { /* sheet optional */ } }
 }
 
 function arcadeBackBtn() {
@@ -4455,7 +4535,9 @@ function buddyEnvHeroHtml() {
   var html = '<section class="card buddy-env-hero">';
   html += '<div class="buddy-env-scene">' + scene + '<div class="buddy-env-char">' + buddyCharHtml(170) + '</div></div>';
   html += '<div class="buddy-env-plaque"><b>' + esc(b.name) + '</b><div class="muted">Level ' + b.level + ' of 500 · ' + esc(buddyStageName(b.level)) + '</div></div>';
-  html += '<button class="btn-gold btn-block" data-go-companion style="margin:10px 16px 16px">Visit companion →</button>';
+  /* the one obvious first action: count dhikr */
+  html += '<div class="home-cta-row"><button class="btn-gold" data-go="practice">Count dhikr 🤲</button>' +
+    '<button class="btn-ghost" data-go-companion>Companion</button></div>';
   html += '</section>';
   return html;
 }
@@ -4699,60 +4781,8 @@ function buddyRenameModal() {
   setTimeout(function () { var i = el('rename-input'); if (i) i.focus(); }, 50);
 }
 
-/* ================= ARCADE LOSS GATE =================
-   When any arcade attempt ends, a non-dismissable modal requires 10 taps of
-   "La ilaha illa Allah" (Arabic + transliteration) before the next game.
-   1s pacing between taps (faster taps ignored with a hint); live elapsed
-   readout; clears at 10/10. Gate taps earn nothing. */
-var gateState = null;
-function arcadeLossGate() {
-  if (gateState) return;
-  var ov = document.createElement('div');
-  ov.id = 'dhikr-gate';
-  ov.className = 'gate-backdrop';
-  ov.innerHTML =
-    '<div class="gate-modal" role="dialog" aria-modal="true" aria-label="Dhikr gate">' +
-    '<div style="font-size:2.4rem">🤲</div>' +
-    '<h2>Before your next game…</h2>' +
-    '<p class="muted">Say <b>La ilaha illa Allah</b> 10 times</p>' +
-    arabicBlock('لَا إِلَهَ إِلَّا اللَّهُ', 'arabic-mid') +
-    '<div class="gate-count"><b id="gate-num">0</b><span> / 10</span></div>' +
-    '<div class="gate-elapsed">⏱ <span id="gate-elapsed">0:00</span> elapsed</div>' +
-    '<button class="btn-gold btn-block" id="gate-tap" style="font-size:1.25rem;padding:18px">Tap · one recitation</button>' +
-    '<p class="muted" id="gate-hint" style="min-height:1.4em"></p>' +
-    '</div>';
-  document.body.appendChild(ov);
-  gateState = { n: 0, t0: 0, lastTap: 0, timer: 0, ov: ov };
-  gateState.timer = setInterval(function () {
-    if (!gateState) return;
-    var s = gateState.t0 ? Math.floor((Date.now() - gateState.t0) / 1000) : 0;
-    var e = el('gate-elapsed');
-    if (e) e.textContent = Math.floor(s / 60) + ':' + pad2(s % 60);
-  }, 250);
-  el('gate-tap').addEventListener('click', gateTap);
-}
-function gateTap() {
-  if (!gateState) return;
-  var now = Date.now();
-  if (gateState.lastTap && now - gateState.lastTap < 1000) {
-    var h = el('gate-hint');
-    if (h) h.textContent = 'Slow down — one tap each second 🤲';
-    return;
-  }
-  gateState.lastTap = now;
-  if (!gateState.t0) gateState.t0 = now;
-  gateState.n++;
-  var num = el('gate-num');
-  if (num) num.textContent = gateState.n;
-  var h2 = el('gate-hint');
-  if (h2) h2.textContent = '';
-  if (gateState.n >= 10) gateClose();
-}
-function gateClose() {
-  if (gateState && gateState.timer) { try { clearInterval(gateState.timer); } catch (e) {} }
-  if (gateState && gateState.ov && gateState.ov.parentNode) gateState.ov.parentNode.removeChild(gateState.ov);
-  gateState = null;
-}
+/* The post-game breath (which replaced the old mandatory loss gate) lives in
+   js/onboarding.js: arcadeBreath / arcadeBreathOpen. */
 
 function stopBloom() {
   if (bloomG) { try { cancelAnimationFrame(bloomG.raf); } catch (e) {} }
@@ -4987,6 +5017,7 @@ function boot() {
   showScreen('home');            // renders home incl. "while you were away"
   S.lastOpened = Date.now();     // mark this visit AFTER the away-check
   saveState();
+  try { welcomeMaybe(); } catch (e) { /* the welcome never blocks boot */ }
   // re-tint periodically while the app stays open
   try {
     setInterval(function () { refreshPrayers(); applyAmbience(); }, 15 * 60 * 1000);

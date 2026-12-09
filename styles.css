@@ -1005,3 +1005,33 @@ body[data-theme="mine"].amb-night     { background: #080604; }
 .linklike { background: none; border: none; color: var(--sage); font-weight: 800; font-size: .85rem; font-family: var(--font-latin); padding: 6px 2px; }
 /* radiant day banner */
 .radiant-banner { border: 2px solid var(--gold); border-radius: 16px; padding: 12px 14px; font-size: .85rem; line-height: 1.45; background: rgba(227,169,60,.08); color: var(--cream); margin: 0 0 14px; }
+
+/* ---- new-player flow, earning sheet, post-game breath (js/onboarding.js) ---- */
+button.coin-badge { background: none; font-family: var(--font-latin); cursor: pointer; touch-action: manipulation; }
+.ob-modal { padding-top: 20px; }
+.ob-dots { display: flex; justify-content: center; gap: 6px; margin-bottom: 12px; }
+.ob-dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.18); }
+.ob-dots i.on { background: var(--gold); width: 22px; border-radius: 99px; }
+.ob-buddy { display: flex; justify-content: center; margin: 4px 0 8px; }
+.ob-buddy .buddy-char { cursor: default; }
+.ob-skip { margin-top: 8px; border-color: transparent; min-height: 44px; }
+.ob-tap { font-size: 1.2rem; padding: 18px; min-height: 64px; }
+.ob-bar { margin: 4px 0 14px; }
+.ob-gifts { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ob-gifts li { background: var(--inset); border: 1px solid var(--border); border-radius: 14px; padding: 10px 6px; display: flex; flex-direction: column; gap: 2px; }
+.ob-gifts b { color: var(--cream); font-size: 1.05rem; }
+.ob-gifts span { color: var(--sage); font-size: .78rem; font-weight: 800; }
+.earn-row { text-align: left; border-top: 1px solid var(--border); padding: 10px 0 2px; }
+.earn-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; color: var(--cream); }
+.earn-top span { color: var(--gold); font-weight: 900; white-space: nowrap; }
+.earn-row .pbar { margin: 6px 0 4px; }
+.earn-row p { margin: 4px 0 6px; font-size: .9rem; }
+.btn-breath { display: block; margin: 10px auto 0; }
+.home-cta-row { display: flex; gap: 10px; margin: 10px 16px 16px; }
+.home-cta-row .btn-gold { flex: 2; font-size: 1.1rem; }
+.home-cta-row .btn-ghost { flex: 1; }
+details.home-more > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+details.home-more > summary::-webkit-details-marker { display: none; }
+details.home-more > summary::after { content: "+"; color: var(--gold); font-size: 1.6rem; font-weight: 900; line-height: 1; }
+details.home-more[open] > summary::after { content: "–"; }
+details.home-more[open] > summary { margin-bottom: 10px; }
