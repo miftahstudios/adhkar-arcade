@@ -48,10 +48,7 @@ function obMiniCounter(opts) {
     if (a) award = a;
     num.textContent = PC.miniCount;
     bar.style.width = Math.min(100, (PC.miniCount / target) * 100) + '%';
-    try {
-      var ua = navigator.userActivation;
-      if (navigator.vibrate && (!ua || ua.hasBeenActive)) navigator.vibrate(10);
-    } catch (e) { /* haptics optional */ }
+    try { haptic(10); sfx(PC.miniCount % 10 === 0 ? 'ten' : 'tap'); } catch (e) { /* feedback optional */ }
     if (PC.miniCount >= target) {
       finished = true;
       btn.disabled = true;

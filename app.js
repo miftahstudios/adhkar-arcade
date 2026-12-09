@@ -1710,6 +1710,7 @@ function renderHome() {
   });
   try { buddySpawnMotes(sec.querySelector('.buddy-env-scene')); } catch (e) { /* buddy optional */ }
   buddyFlushPending(sec);
+  try { buddyGreetMaybe(sec); } catch (e) { /* greeting optional */ }
 }
 
 /* ---------------- location: asked ONCE ---------------- */
@@ -1848,6 +1849,7 @@ function awardLevelMilestone(which) {
   // 33-segment began (the milestone that activates Radiant Day earns 1 level)
   var radiant = bd.radiantDay === todayKey() && (Number(bd.radiantSince) || 0) < segStart;
   var lvGain = radiant ? 2 : 1;
+  var levelBefore = buddy().level;
   var gained = buddyGainLevels(lvGain);
   var coin = awardDhikrCoin();
   var leaf = keepsakeReached('leaf', 33);
@@ -1855,13 +1857,12 @@ function awardLevelMilestone(which) {
   saveState();
   if (leaf) {
     celebrate({ emoji: '🍃', title: 'Your first leaf!', sub: buddy().name + ' reached level ' + fmtNum(buddy().level) + '. Every 33 dhikr grows a level' + (coin ? ' and earns a coin 🪙' : '') + '.' });
-  } else if (gained > 0 || coin) {
-    toast((gained > 0 ? '+' + gained + ' companion level 🌱 · Level ' + fmtNum(buddy().level) + ' of 500' : '') + (coin ? (gained > 0 ? ' · ' : '') + '+1 🪙' : ''));
+  } else if (coin) {
+    toast('+1 🪙 for 33 dhikr');
   }
-  if (gained > 0) {
-    var lc = buddyVisibleChar();
-    if (lc) { buddyPlayAnim(lc, 'buddy-alevel'); buddyFx(lc, ['✨', '🌟', '💛'], 10, 'burst'); }
-  }
+  /* the companion reacts itself: a speech bubble and hop, or the full
+     evolution moment when a new stage begins (js/companion.js) */
+  if (gained > 0) buddyCelebrateGrowth(levelBefore, buddy().level);
 }
 
 function practiceOptions() {
@@ -1995,6 +1996,7 @@ function practiceBody(dh, locked) {
       return '<option value="' + t + '"' + (PC.target === t ? ' selected' : '') + '>' + t + '</option>';
     }).join('') + '</select></div>';
 
+  html += practiceBuddyHtml('phrase');
   html += '<button class="tap-circle" id="tap-btn" aria-label="Tap for dhikr">' +
     '<span class="tap-num" id="tap-count">' + PC.count + '</span>' +
     '<span class="tap-of">of <span id="tap-target">' + PC.target + '</span></span></button>' +
@@ -2008,6 +2010,8 @@ function practiceBody(dh, locked) {
 function wireTap() {
   var btn = el('tap-btn');
   if (!btn) return;
+  var pbc = el('practice-buddy-char');
+  if (pbc) wireBuddyScene(pbc);
   var ts = el('target-select');
   if (ts) ts.addEventListener('change', function () {
     PC.target = Math.max(1, Number(ts.value) || 33);
@@ -2021,11 +2025,12 @@ function wireTap() {
     awardMilestoneBundle('phrase');
     awardLevelMilestone('phrase');
     updateTapUI();
+    practiceTapFeedback('phrase');
     if (PC.count >= PC.target) {
       setTimeout(function () { completeSession(false); }, 350);
     }
   });
-  el('reset-btn').addEventListener('click', function () { tapReset('phrase'); updateTapUI(); });
+  el('reset-btn').addEventListener('click', function () { tapReset('phrase'); updateTapUI(); practiceBuddyUpdate('phrase'); });
   el('complete-btn').addEventListener('click', function () { completeSession(true); });
   updateTapUI();
 }
@@ -2104,6 +2109,7 @@ function renderGeneralCounter() {
   }
   html += '</div><div class="btn-row"><input type="number" id="gcustom" min="1" placeholder="Custom target" aria-label="Custom target">' +
     '<button class="btn-ghost" id="gset">Set</button></div>' +
+    practiceBuddyHtml('general') +
     '<div class="counter-wrap"><div class="tap-count" id="gtap-count" style="font-size:3rem">' + PC.generalCount + '</div>' +
     '<div class="tap-target">of <span id="gtap-target">' + PC.generalTarget + '</span></div>' +
     '<button class="tap-btn" id="gtap-btn" style="width:150px;height:150px;font-size:2.6rem" aria-label="Tap for general dhikr">🔢</button></div>' +
@@ -2115,6 +2121,8 @@ function renderGeneralCounter() {
 function wireGeneral(sec) {
   var btn = el('gtap-btn');
   if (!btn) return;
+  var pbc = el('practice-buddy-char');
+  if (pbc) wireBuddyScene(pbc);
   function upd() {
     el('gtap-count').textContent = PC.generalCount;
     el('gtap-target').textContent = PC.generalTarget;
@@ -2133,6 +2141,7 @@ function wireGeneral(sec) {
     buddyCountDhikr(1);
     awardMilestoneBundle('general');
     awardLevelMilestone('general');
+    practiceTapFeedback('general');
     if (PC.generalCount >= PC.generalTarget) {
       setTimeout(function () { saveGeneral(false); }, 350);
     }
@@ -2850,7 +2859,7 @@ function renderGettingStarted() {
   }
   // your companion — how to treat and care for the buddy
   html += '<span class="kicker k-gold" style="margin-top:18px">Your companion</span>';
-  html += gsInfoCard('🟢', 'Meet your buddy', 'Your companion grows a level for every 33 dhikr you count in Practice (two on a Radiant Day) — 500 levels across 10 stages, from Newborn to Celestial. It never gets sick and never fades; if you are away a few days it just gets sleepy and misses you.');
+  html += gsInfoCard('🟢', 'Meet your buddy', 'Your companion grows a level for every 33 dhikr you count in Practice (two on a Radiant Day) — 500 levels across 10 stages, from a Seed to a Golden Tree, with something new growing every 10 levels. It never gets sick and never dies; if you are away a few days it gets sleepy, misses you, and droops a little until you return.');
   html += gsInfoCard('🍪', 'Treats and care', 'Every 10 dhikr earns +10 snacks. Feeding spends 10 snacks for a fun cosmetic puff-up — your buddy grows from dhikr, not from snacks. Give it a water, polish, or brush rub, pick 1-hour treat effects, tuck it in at night, or play star fetch together.');
   html += gsInfoCard('🎁', 'Treasures', 'Secret cosmetic gifts appear as you remember and spend time with your buddy — hats, accessories, and styles, each revealed once and never repeated. Your gold cap is yours from the start and can be put on or taken off anytime.');
   // arcade — how the economy works
@@ -4100,8 +4109,9 @@ window.addEventListener('dg-content-ready', refreshContent);
    snack jar, 18 secret treasures, 5 interactions.
    ALL day logic uses the LOCAL calendar date (todayKey) — never UTC. */
 var BUDDY_MAX_LEVEL = 500;
-var BUDDY_STAGE_NAMES = ['Newborn', 'Tiny', 'Curious', 'Playful', 'Bright', 'Brave', 'Shining', 'Radiant', 'Luminous', 'Celestial'];
-var BUDDY_STAGE_EMOJI = ['🌱', '🌿', '🍀', '🌷', '🌻', '🌺', '🌹', '🪷', '🌸', '💫'];
+/* the plant's life cycle (art in js/buddy-art.js); each stage spans 50 levels */
+var BUDDY_STAGE_NAMES = (typeof BUDDY_STAGE_LIFE !== 'undefined') ? BUDDY_STAGE_LIFE
+  : ['Seed', 'Sprout', 'Seedling', 'Sapling', 'Leafy', 'Budding', 'Blossom', 'Fruiting', 'Grand Tree', 'Golden Tree'];
 var BUDDY_TREASURES = [
   { id: 'tr-hat', name: 'Sunny Hat', emoji: '🎩' },
   { id: 'tr-cap', name: 'Sporty Cap', emoji: '🧢' },
@@ -4185,6 +4195,35 @@ function buddyStage(level) {
   return Math.min(10, Math.max(1, Math.floor((level - 1) / 50) + 1));
 }
 function buddyStageName(level) { return BUDDY_STAGE_NAMES[buddyStage(level) - 1]; }
+/* sub-step 0-4 inside a stage: one visible change every 10 levels */
+function buddySubStage(level) {
+  level = Math.max(1, Math.min(BUDDY_MAX_LEVEL, Math.floor(Number(level) || 1)));
+  return Math.min(4, Math.floor(((level - 1) % 50) / 10));
+}
+/* the face to draw right now */
+function buddyMood() {
+  var b = buddy();
+  if (b.droopUntil && Number(b.droopUntil) > Date.now() && !b.tucked) return 'sad';
+  if (b.tucked || buddySleepy()) return 'sleepy';
+  if (buddyMissesYou()) return 'sad';
+  if (buddyIsRadiant()) return 'excited';
+  return 'happy';
+}
+/* the companion's SVG at any level (used by the buddy, previews and the
+   evolution moment); falls back to the original PNG if the art is missing */
+function buddyArtHtml(level, size, opts) {
+  opts = opts || {};
+  var b = buddy();
+  if (typeof buddySvg !== 'function') {
+    return '<img class="buddy-img" src="buddy.png" alt="" style="width:' + size + 'px;height:' + size + 'px">';
+  }
+  return buddySvg({
+    stage: buddyStage(level), sub: buddySubStage(level), size: size,
+    mood: opts.mood || 'happy', theme: currentTheme(), silhouette: !!opts.silhouette,
+    hat: opts.noHat ? null : ((b.equipped || []).indexOf(BUDDY_HAT.id) >= 0 ? BUDDY_HAT.img : null),
+    label: opts.label || (b.name + ' — ' + buddyStageName(level))
+  });
+}
 function treasureById(id) {
   if (id === 'tr-goldcap') return BUDDY_HAT;
   for (var i = 0; i < BUDDY_TREASURES.length; i++) if (BUDDY_TREASURES[i].id === id) return BUDDY_TREASURES[i];
@@ -4211,7 +4250,13 @@ function buddyCheckDevolution() {
   var newBlocks = blocks - (Number(b.devolveBlocks) || 0);
   if (newBlocks > 0) {
     b.devolveBlocks = blocks;
-    b.level = Math.max(1, b.level - newBlocks * 10);
+    /* gentle: the companion droops and can slip back within its stage, but
+       never loses a form it has already grown into */
+    var floor = (buddyStage(b.level) - 1) * 50 + 1;
+    var before = b.level;
+    b.level = Math.max(floor, b.level - newBlocks * 10);
+    b.droopUntil = Date.now() + 36 * 3600 * 1000;
+    b._droopNote = before - b.level;
     saveState();
   }
 }
@@ -4235,6 +4280,10 @@ function buddyCountDhikr(n) {
   b.tapTotal = (Number(b.tapTotal) || 0) + n;
   var before = Number(b.dayDhikr[today]) || 0;
   b.dayDhikr[today] = before + n;
+  if (b.droopUntil && before < 10 && b.dayDhikr[today] >= 10) {
+    b.droopUntil = 0; // perked up
+    setTimeout(function () { try { practiceBuddyRefresh(); buddySay('Alhamdulillah, I feel much better! 🌿'); } catch (e) { /* optional */ } }, 50);
+  }
   var keys = Object.keys(b.dayDhikr);
   if (keys.length > 14) { keys.sort(); for (var i = 0; i < keys.length - 14; i++) delete b.dayDhikr[keys[i]]; }
   if (before < 33 && b.dayDhikr[today] >= 33) {
@@ -4305,6 +4354,7 @@ function buddyAwardTreasure() {
     title: 'A surprise gift appeared!',
     sub: (t ? t.emoji + ' ' + t.name : 'A mystery treasure') + ' — see it in Treasures! (' + buddySecretCount(b) + ' of 18 found)'
   });
+  try { sfx('gift'); haptic([20, 40, 20]); } catch (e) { /* feedback optional */ }
   var tc = buddyVisibleChar();
   if (tc) { buddyPlayAnim(tc, 'buddy-acelebrate'); buddyFx(tc, ['🎉', '✨', '🌟', '💛'], 10, 'burst'); }
   return true;
@@ -4322,12 +4372,6 @@ function buddyActiveTreats() {
   for (k in tr) { if (Number(tr[k]) > now) out.push(k); }
   return out;
 }
-function buddyHatImgHtml(size) {
-  var b = buddy();
-  if ((b.equipped || []).indexOf('tr-goldcap') < 0) return '';
-  var hw = Math.round(size * 0.80), top = Math.round(size * -0.167);
-  return '<img class="buddy-hatimg" src="hat.png" alt="Gold cap" style="width:' + hw + 'px;top:' + top + 'px">';
-}
 function buddyCharHtml(sizeBase) {
   var b = buddy();
   var stage = buddyStage(b.level);
@@ -4344,8 +4388,7 @@ function buddyCharHtml(sizeBase) {
   if (b.tucked) cls += ' buddy-sleeping';
   var html = '<div class="' + cls + '" data-buddy-tap="1" role="button" tabindex="0" aria-label="' + esc(b.name) + ', your companion, level ' + b.level + '">';
   html += '<span class="buddy-idle"><span class="buddy-motion">';
-  html += '<span class="buddy-emoji"><img class="buddy-img" src="buddy.png" alt="' + esc(b.name) + '" style="width:' + size + 'px;height:' + size + 'px">' + buddyHatImgHtml(size) + '</span>';
-  html += '<span class="buddy-blink" aria-hidden="true"><i></i><i></i></span>';
+  html += '<span class="buddy-emoji">' + buddyArtHtml(b.level, size, { mood: buddyMood() }) + '</span>';
   html += '</span></span>';
   html += '<span class="buddy-accessory">' + buddyThemeAccessory() + '</span>';
   var eq = b.equipped || [], shown = 0;
@@ -4383,11 +4426,12 @@ function buddyVisibleChar() {
       if (r && r.width > 0 && r.height > 0) return chars[i];
     } catch (e) { /* ignore */ }
   }
-  return chars.length ? chars[0] : null;
+  return null; // a hidden companion (another screen) would play its animation unseen
 }
 /* spawn lightweight particle spans (transform/opacity only); mode 'rise'|'burst' */
 function buddyFx(char, glyphs, n, mode) {
   if (!char || !char.appendChild || !glyphs || !glyphs.length) return;
+  if (typeof reducedMotion === 'function' && reducedMotion()) return; // no frozen sparkles
   var live = 0;
   try { live = char.querySelectorAll('.buddy-fx').length; } catch (e) { live = 0; }
   for (var i = 0; i < n && live < BUDDY_FX_MAX; i++) {
@@ -4486,9 +4530,16 @@ function roadTo500Html() {
     var lvl = (s - 1) * 50 + 1;
     var reached = b.level >= lvl;
     var isCurrent = buddyStage(b.level) === s;
-    html += '<div class="road-node' + (s % 2 ? ' left' : ' right') + (reached ? ' open' : '') + (isCurrent ? ' current' : '') + '">' +
-      '<div class="road-chest">' + (reached ? '⭐' : '?') + '</div>' +
-      '<div class="road-lvl">' + lvl + '</div>' +
+    var isNext = buddyStage(b.level) + 1 === s;
+    /* forms already grown show in colour, the next one as a silhouette to
+       aim for, and the rest stay a mystery */
+    var art = reached ? buddyArtHtml(lvl + 40, 76, { noHat: true, mood: 'happy', label: BUDDY_STAGE_NAMES[s - 1] })
+      : isNext ? buddyArtHtml(lvl, 76, { noHat: true, silhouette: true, label: 'Next form: a mystery' })
+      : '<span class="road-mystery" aria-label="A mystery form">?</span>';
+    html += '<div class="road-node' + (s % 2 ? ' left' : ' right') + (reached ? ' open' : '') + (isCurrent ? ' current' : '') + (isNext ? ' next' : '') + '">' +
+      '<div class="road-chest">' + art + '</div>' +
+      '<div class="road-name">' + (reached ? esc(BUDDY_STAGE_NAMES[s - 1]) : isNext ? 'Next form' : '???') + '</div>' +
+      '<div class="road-lvl">Level ' + lvl + '</div>' +
       (isCurrent ? '<div class="road-pin">📍 Lv ' + b.level + '</div>' : '') +
       '</div>';
   }
@@ -4496,9 +4547,9 @@ function roadTo500Html() {
   var stageNow = buddyStage(b.level);
   if (stageNow < 10) {
     var next = stageNow * 50 + 1;
-    html += '<p class="muted" style="text-align:center;margin-bottom:0">Next mystery chest at level ' + next + ' — ' + Math.max(0, next - b.level) + ' to go</p></div>';
+    html += '<p class="muted" style="text-align:center;margin-bottom:0">Your next form arrives at level ' + next + ' — ' + Math.max(0, next - b.level) + ' levels to go</p></div>';
   } else {
-    html += '<p class="muted" style="text-align:center;margin-bottom:0">Every chest is open — level ' + BUDDY_MAX_LEVEL + ' is the summit</p></div>';
+    html += '<p class="muted" style="text-align:center;margin-bottom:0">Every form is grown — level ' + BUDDY_MAX_LEVEL + ' is the summit</p></div>';
   }
   return html;
 }
@@ -4588,7 +4639,8 @@ function renderCompanion() {
   /* 5. radiant day banner */
   if (radiant) html += '<div class="radiant-banner">✨ <b>Radiant Day!</b> ' + esc(b.name) +
     ' is glowing golden, and every 33 dhikr earns 2 levels until midnight.</div>';
-  /* 6. full treasures shelf, then the companion journey */
+  /* 6. sound & vibration, the full treasures shelf, then the companion journey */
+  html += feedbackSettingsHtml();
   html += treasuresHtml();
   html += roadTo500Html();
   sec.innerHTML = html;
@@ -4632,6 +4684,7 @@ function renderCompanion() {
       });
     })(trs[ti]);
   }
+  wireFeedbackSettings(sec);
   buddySpawnMotes(sec.querySelector('#companion-scene'));
   buddyFlushPending(sec);
 }
@@ -4665,10 +4718,12 @@ function wireBuddyScene(scope) {
           toast('Good morning! ☀️');
           buddyPendingAnim = { cls: 'buddy-awake' };
           if (scope.id === 'screen-companion') renderCompanion();
-          else showScreen('home');
+          else if (scope.id === 'screen-home') showScreen('home');
+          else { practiceBuddyRefresh(); buddyFlushPending(scope); }
           return;
         }
         buddyWiggle(char);
+        buddySay(buddyTapLine(), char);
       });
       char.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); char.click(); }
