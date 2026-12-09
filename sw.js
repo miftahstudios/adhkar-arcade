@@ -3,7 +3,7 @@
    (e.g. https://user.github.io/repo/). Scope is the worker's own directory. */
 'use strict';
 
-var CACHE = 'adhkar-arcade-v26';
+var CACHE = 'adhkar-arcade-v27';
 var SHELL = [
   './',
   'index.html',

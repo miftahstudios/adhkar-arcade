@@ -811,9 +811,12 @@ body[data-theme="mine"].amb-night     { background: #080604; }
 @keyframes hop { 0%,100% { transform: translateY(0); } 30% { transform: translateY(-34px); } 55% { transform: translateY(0); } 75% { transform: translateY(-16px); } }
 .buddy-puff .buddy-emoji { animation: puff 4s ease; display: inline-block; }
 @keyframes puff { 0%,100% { transform: scale(1); } 20%,80% { transform: scale(1.45); } }
-.buddy-radiant .buddy-emoji { filter: drop-shadow(0 0 14px rgba(255, 210, 63, .95)); animation: radiant 2.6s ease-in-out infinite; display: inline-block; }
+/* radiant glow lives on the image, so it composes with the feed puff (transform on .buddy-emoji) and the treat glow (filter on .buddy-emoji) */
+.buddy-radiant .buddy-emoji img { filter: drop-shadow(0 0 14px rgba(255, 210, 63, .95)); animation: radiant 2.6s ease-in-out infinite; }
 @keyframes radiant { 0%,100% { filter: drop-shadow(0 0 8px rgba(255,210,63,.7)); } 50% { filter: drop-shadow(0 0 20px rgba(255,210,63,1)); } }
 .treat-glow .buddy-emoji { filter: drop-shadow(0 0 12px rgba(255, 190, 60, .9)); }
+.treat-trail::before { content: "✨"; position: absolute; left: 0; bottom: 22%; font-size: 1.1rem; pointer-events: none; animation: treatTrail 2.4s ease-in-out infinite; }
+@keyframes treatTrail { 0% { transform: translate(0, 0) scale(.6); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(-18px, -26px) scale(1.1); opacity: 0; } }
 .treat-cheeks::after { content: "🌈"; position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); font-size: 1rem; }
 .buddy-sparkle { position: absolute; font-size: 1rem; pointer-events: none; animation: sparkleUp .9s ease forwards; z-index: 5; }
 @keyframes sparkleUp { from { transform: translateY(0) scale(1); opacity: 1; } to { transform: translateY(-46px) scale(.4); opacity: 0; } }

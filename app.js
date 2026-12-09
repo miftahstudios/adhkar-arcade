@@ -1656,8 +1656,8 @@ function renderHome() {
   var gd = sec.querySelectorAll('[data-goto-daily]');
   for (var q = 0; q < gd.length; q++) {
     (function (b) { b.addEventListener('click', function () { dailyTab = b.getAttribute('data-goto-daily'); showScreen('daily'); }); })(gd[q]);
-  wireReplantReleases(sec);
   }
+  wireReplantReleases(sec);
   var ap = sec.querySelectorAll('[data-arcade-play]');
   for (var ap_i = 0; ap_i < ap.length; ap_i++) {
     (function (b) { b.addEventListener('click', function () { arcadeScreen = b.getAttribute('data-arcade-play'); showScreen('game'); }); })(ap[ap_i]);
@@ -2794,7 +2794,7 @@ function renderGettingStarted() {
    Each attempt costs GAME_COST credits, deducted up front. All games draw
    straight to canvas on rAF and NEVER re-render the app per frame.
    Touch-only controls, no gameplay buttons, no luck-based mechanics. */
-var GAME_COST = 5;
+/* GAME_COST is declared once, with the arcade constants near the top. */
 var arcadeScreen = 'menu'; // 'menu' | 'sprout' | 'flip' | 'firefly' | 'vine'
 var sproutG = null, flipG = null, fireflyG = null, vineG = null; // active run states
 
@@ -2819,15 +2819,19 @@ function stopArcade() {
     });
   } catch (e) {}
 }
-/* deduct one attempt; returns the attempt number, or 0 when too poor.
+/* check one attempt can start; returns the upcoming attempt number (it seeds
+   the layout), or 0 when too poor. Nothing is deducted here — the game calls
+   arcadeCommitStart once its canvas is set up, so a setup failure costs nothing.
    Attempts need 5 credits AND arcade time above zero. */
 function arcadeStartDeduct(gameId) {
   if ((Number(S.credits) || 0) < GAME_COST) { toast('Not enough credits yet 🪙'); return 0; }
   if ((Number(S.arcadeTime) || 0) <= 0) { toast('Out of arcade time ⏱ — earn 1 min per 10 dhikr in Practice'); return 0; }
-  S.credits -= GAME_COST;
-  var n = bumpArcadeAttempts(gameId);
-  saveState();
-  return n;
+  return (Number((S.arcadeAttempts || {})[gameId]) || 0) + 1;
+}
+/* the canvas is ready: take the coins and count the attempt */
+function arcadeCommitStart(gameId) {
+  S.credits = Math.max(0, (Number(S.credits) || 0) - GAME_COST);
+  return bumpArcadeAttempts(gameId); // saves state
 }
 function arcadeCanPlay() {
   return (Number(S.credits) || 0) >= GAME_COST && (Number(S.arcadeTime) || 0) > 0;
@@ -2851,17 +2855,30 @@ function arcadeTimeChip(show) {
   chip.hidden = false;
   chip.textContent = '⏱ ' + arcadeTimeStr(S.arcadeTime);
 }
+/* starts the arcade clock; called at "Go!", so the countdown costs no time */
 function arcadeRunBegin(gameId) {
   arcadeRunEnd();
   arcadeRun = { gameId: gameId, timerId: 0 };
   arcadeTimeChip(true);
-  arcadeRun.timerId = setInterval(function () { arcadeTimeTick(); }, 1000);
+  if (!document.hidden) arcadeRun.timerId = setInterval(function () { arcadeTimeTick(); }, 1000);
 }
 function arcadeRunEnd() {
   if (arcadeRun && arcadeRun.timerId) { try { clearInterval(arcadeRun.timerId); } catch (e) {} }
   arcadeRun = null;
   arcadeTimeChip(false);
 }
+/* auto-pause: while the app is in the background the game loop stops
+   (requestAnimationFrame does not fire), so the clock stops with it */
+document.addEventListener('visibilitychange', function () {
+  if (!arcadeRun) return;
+  if (document.hidden) {
+    if (arcadeRun.timerId) { try { clearInterval(arcadeRun.timerId); } catch (e) {} }
+    arcadeRun.timerId = 0;
+    try { saveState(); } catch (e) {}
+  } else if (!arcadeRun.timerId) {
+    arcadeRun.timerId = setInterval(function () { arcadeTimeTick(); }, 1000);
+  }
+});
 function arcadeTimeTick() {
   if (!arcadeRun) return;
   S.arcadeTime = Math.max(0, (Number(S.arcadeTime) || 0) - 1);
@@ -3239,7 +3256,7 @@ function startSproutRun() {
   var setup = arcadeCanvas('sprout-wrap', 'sprout-canvas', 480);
   if (!setup) return;
   stopArcade();
-  arcadeRunBegin('sprout');
+  arcadeCommitStart('sprout');
   arcadeShowRun('sprout-wrap', 'sprout-over', 'sprout-start-card');
   var canvas = setup.canvas;
   var skin = sproutSkin();
@@ -3290,6 +3307,7 @@ function startSproutRun() {
   arcadeCountdown('sprout-over', function () {
     if (!sproutG || sproutG !== G || G.over) return;
     G.countdown = false;
+    arcadeRunBegin('sprout'); // the clock starts at Go
     G.last = nowMs();
     (function kick() {
       if (!sproutG || sproutG !== G || G.over) return;
@@ -3458,7 +3476,7 @@ function startFlipRun() {
   var setup = arcadeCanvas('flip-wrap', 'flip-canvas', 420);
   if (!setup) return;
   stopArcade();
-  arcadeRunBegin('flip');
+  arcadeCommitStart('flip');
   arcadeShowRun('flip-wrap', 'flip-over', 'flip-start-card');
   var canvas = setup.canvas;
   var W = setup.W, H = setup.H;
@@ -3486,6 +3504,7 @@ function startFlipRun() {
   arcadeCountdown('flip-over', function () {
     if (!flipG || flipG !== G || G.over) return;
     G.countdown = false;
+    arcadeRunBegin('flip'); // the clock starts at Go
     G.last = nowMs();
     (function kick() {
       if (!flipG || flipG !== G || G.over) return;
@@ -3511,7 +3530,7 @@ function startFireflyRun() {
   var setup = arcadeCanvas('firefly-wrap', 'firefly-canvas', 480);
   if (!setup) return;
   stopArcade();
-  arcadeRunBegin('firefly');
+  arcadeCommitStart('firefly');
   arcadeShowRun('firefly-wrap', 'firefly-over', 'firefly-start-card');
   var canvas = setup.canvas;
   var W = setup.W, H = setup.H;
@@ -3531,6 +3550,7 @@ function startFireflyRun() {
   arcadeCountdown('firefly-over', function () {
     if (!fireflyG || fireflyG !== G || G.over) return;
     G.countdown = false;
+    arcadeRunBegin('firefly'); // the clock starts at Go
     G.last = nowMs();
     (function kick() {
       if (!fireflyG || fireflyG !== G || G.over) return;
@@ -3742,7 +3762,7 @@ function startVineRun() {
   var setup = arcadeCanvas('vine-wrap', 'vine-canvas', side);
   if (!setup) return;
   stopArcade();
-  arcadeRunBegin('vine');
+  arcadeCommitStart('vine');
   arcadeShowRun('vine-wrap', 'vine-over', 'vine-start-card');
   var canvas = setup.canvas;
   var N = 17, cell = setup.W / N;
@@ -3783,6 +3803,7 @@ function startVineRun() {
   arcadeCountdown('vine-over', function () {
     if (!vineG || vineG !== G || G.over) return;
     G.countdown = false;
+    arcadeRunBegin('vine'); // the clock starts at Go
     G.last = nowMs();
     (function kick() {
       if (!vineG || vineG !== G || G.over) return;
@@ -4067,8 +4088,17 @@ function buddy() {
   }
   if (!b.dayDhikr || typeof b.dayDhikr !== 'object' || Array.isArray(b.dayDhikr)) b.dayDhikr = {};
   if (!b.treats || typeof b.treats !== 'object' || Array.isArray(b.treats)) b.treats = {};
-  if (!b.treasurePool.length && !b.treasures.length) b.treasurePool = shuffledTreasurePool();
+  /* refill the secret pool with every treasure not yet owned (the gold cap is
+     owned from the start and is never part of the pool) */
+  if (!b.treasurePool.length && buddySecretCount(b) < BUDDY_TREASURES.length) {
+    b.treasurePool = shuffledTreasurePool().filter(function (id) { return b.treasures.indexOf(id) < 0; });
+  }
   return b;
+}
+function buddySecretCount(b) {
+  var n = 0;
+  for (var i = 0; i < b.treasures.length; i++) if (b.treasures[i] !== BUDDY_HAT.id) n++;
+  return n;
 }
 function buddyStage(level) {
   level = Math.max(1, Math.min(BUDDY_MAX_LEVEL, Math.floor(Number(level) || 1)));
@@ -4147,6 +4177,28 @@ function buddyGainLevels(n) {
 function buddyCheckTreasures() {
   var b = buddy();
   var changed = false;
+  /* one-time repair: older builds never filled the pool for new players, so
+     milestones already passed awarded nothing. Grant what is owed, quietly,
+     with a single celebration. */
+  if (!b._treasureRepaired) {
+    b._treasureRepaired = true;
+    var owed = (Number(b.treasureDhikrIdx) || 0) + (Number(b.treasureTimeIdx) || 0);
+    var granted = [];
+    while (buddySecretCount(b) < owed && b.treasurePool.length) {
+      var gid = b.treasurePool.shift();
+      b.treasures.push(gid);
+      granted.push(gid);
+    }
+    if (granted.length) {
+      celebrate({
+        emoji: '🎁',
+        title: granted.length === 1 ? 'A surprise gift appeared!' : granted.length + ' surprise gifts appeared!',
+        sub: granted.map(function (id) { var t = treasureById(id); return t ? t.emoji + ' ' + t.name : ''; }).join('  ') +
+          ' — see them in Treasures! (' + buddySecretCount(b) + ' of 18 found)'
+      });
+    }
+    changed = true;
+  }
   var di = Number(b.treasureDhikrIdx) || 0;
   while (di < BUDDY_TREASURE_DHIKR_STEPS.length && (Number(b.tapTotal) || 0) >= BUDDY_TREASURE_DHIKR_STEPS[di]) {
     di++;
@@ -4171,7 +4223,7 @@ function buddyAwardTreasure() {
   celebrate({
     emoji: '🎁',
     title: 'A surprise gift appeared!',
-    sub: (t ? t.emoji + ' ' + t.name : 'A mystery treasure') + ' — see it in Treasures! (' + b.treasures.length + ' of 18 found)'
+    sub: (t ? t.emoji + ' ' + t.name : 'A mystery treasure') + ' — see it in Treasures! (' + buddySecretCount(b) + ' of 18 found)'
   });
   var tc = buddyVisibleChar();
   if (tc) { buddyPlayAnim(tc, 'buddy-acelebrate'); buddyFx(tc, ['🎉', '✨', '🌟', '💛'], 10, 'burst'); }
@@ -4344,13 +4396,14 @@ function buddyXpBarHtml(slim) {
   return '<div class="buddy-xp' + (slim ? ' slim' : '') + '" role="progressbar" aria-valuenow="' + b.level + '" aria-valuemax="' + BUDDY_MAX_LEVEL + '">' +
     '<div class="buddy-xp-fill" style="width:' + pct.toFixed(1) + '%"></div></div>';
 }
-/* Road to 500: winding path, 10 sealed "?" chests at 50..500, traveling pin */
+/* Road to 500: winding path, one chest per stage at the level that stage
+   begins (1, 51, 101 … 451, matching buddyStage), traveling pin */
 function roadTo500Html() {
   var b = buddy();
   var html = '<div class="card"><span class="kicker k-sage">Companion Journey</span>' +
     '<h3 style="margin:4px 0 10px">Road to 500</h3><div class="road">';
   for (var s = 1; s <= 10; s++) {
-    var lvl = s * 50;
+    var lvl = (s - 1) * 50 + 1;
     var reached = b.level >= lvl;
     var isCurrent = buddyStage(b.level) === s;
     html += '<div class="road-node' + (s % 2 ? ' left' : ' right') + (reached ? ' open' : '') + (isCurrent ? ' current' : '') + '">' +
@@ -4360,8 +4413,13 @@ function roadTo500Html() {
       '</div>';
   }
   html += '</div>';
-  var next = Math.min(500, (Math.floor(b.level / 50) + 1) * 50);
-  html += '<p class="muted" style="text-align:center;margin-bottom:0">Next mystery chest at level ' + next + ' — ' + Math.max(0, next - b.level) + ' to go</p></div>';
+  var stageNow = buddyStage(b.level);
+  if (stageNow < 10) {
+    var next = stageNow * 50 + 1;
+    html += '<p class="muted" style="text-align:center;margin-bottom:0">Next mystery chest at level ' + next + ' — ' + Math.max(0, next - b.level) + ' to go</p></div>';
+  } else {
+    html += '<p class="muted" style="text-align:center;margin-bottom:0">Every chest is open — level ' + BUDDY_MAX_LEVEL + ' is the summit</p></div>';
+  }
   return html;
 }
 function treasuresHtml() {
@@ -4746,21 +4804,23 @@ function renderBloom() {
 }
 function startBloomRun() {
   if ((Number(S.credits) || 0) < GAME_COST) { toast('Not enough credits yet 🪙'); return; }
-  S.credits -= GAME_COST;
-  S.bloomAttempts = (Number(S.bloomAttempts) || 0) + 1;
-  saveState();
   var wrap = el('bloom-wrap');
   if (wrap) wrap.hidden = false;
   var over = el('bloom-over');
   if (over) over.hidden = true;
   var setup = arcadeCanvas('bloom-wrap', 'bloom-canvas', 480);
   if (!setup) return;
+  /* charge only once the canvas is ready */
+  S.credits = Math.max(0, (Number(S.credits) || 0) - GAME_COST);
+  S.bloomAttempts = (Number(S.bloomAttempts) || 0) + 1;
+  saveState();
   var st = el('bloom-start');
   if (st) st.style.display = 'none';
   var blooms = bloomCollected();
   var seed = (S.bloomAttempts * 2654435761 + 97) % 2147483647;
   if (seed <= 0) seed += 2147483646;
-  function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+  /* 32-bit LCG via Math.imul: plain multiplication passed 2^53 and lost precision */
+  function rnd() { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 2147483648; }
   var G = {
     ctx: setup.ctx, W: setup.W, H: setup.H, canvas: setup.canvas,
     blooms: blooms, bi: 0, stage: 0,
@@ -4770,9 +4830,16 @@ function startBloomRun() {
   bloomG = G;
   try { wrap.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
   setup.canvas.onpointerdown = function (e) { bloomTap(e, G); };
+  /* real frame time (capped like the arcade games), so the game runs at the
+     same speed on 60 Hz and 120 Hz screens */
+  G.last = nowMs();
   (function loop() {
     if (!bloomG || bloomG !== G || G.over) return;
-    bloomStep(G, 1 / 60);
+    var t = nowMs(), dt = (t - G.last) / 1000;
+    G.last = t;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    bloomStep(G, dt);
     bloomDraw(G);
     G.raf = requestAnimationFrame(loop);
   })();
