@@ -296,9 +296,9 @@ function startBlockDropRun(practice) {
   if (!practice && !attempt) return;
   var wrap = el('blockdrop-wrap');
   if (wrap) wrap.hidden = false;
-  var W0 = (wrap && wrap.clientWidth) || 340;
-  var cs = Math.floor(Math.min((W0 - 112) / BD_COLS, 24));
-  var setup = arcadeCanvas('blockdrop-wrap', 'blockdrop-canvas', cs * BD_ROWS + 76);
+  var setup = arcadeCanvas('blockdrop-wrap', 'blockdrop-canvas', function () {
+    return { W: 112 + 24 * BD_COLS, H: 24 * BD_ROWS + 76 }; // full-size bed, scaled to fit the window
+  });
   if (!setup) return;
   stopArcade();
   if (!practice) arcadeCommitStart('blockdrop');

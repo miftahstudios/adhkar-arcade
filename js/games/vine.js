@@ -161,8 +161,10 @@ function startVineRun(practice) {
   if (!practice && !attempt) return;
   var wrap = el('vine-wrap');
   if (wrap) wrap.hidden = false;
-  var side = (wrap && wrap.clientWidth) || 340;
-  var setup = arcadeCanvas('vine-wrap', 'vine-canvas', side);
+  var setup = arcadeCanvas('vine-wrap', 'vine-canvas', function (sw, sh) {
+    var side = Math.max(280, Math.min(sw, sh)); // square board as big as the window allows
+    return { W: side, H: side };
+  });
   if (!setup) return;
   stopArcade();
   if (!practice) arcadeCommitStart('vine');
@@ -193,7 +195,7 @@ function startVineRun(practice) {
       try {
         var r = canvas.getBoundingClientRect();
         var hx = (G.snake[0].x + 0.5) * G.cell;
-        vineTurn(G, (e.clientX - r.left) < hx ? -1 : 1);
+        vineTurn(G, (e.clientX - r.left) * (G.W / r.width) < hx ? -1 : 1);
       } catch (err) {}
     } else if (Math.abs(dx) > Math.abs(dy)) {
       vineQueueDir(G, { x: dx > 0 ? 1 : -1, y: 0 });

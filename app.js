@@ -1250,7 +1250,7 @@ var currentScreen = 'home';
 function showScreen(name) {
   if (SCREENS.indexOf(name) === -1) name = 'home';
   try { buddyTrackScreen(name); } catch (e) { /* buddy time tracking optional */ }
-  try { stopArcade(); stopAllAudio(); } catch (e) { /* game loop never blocks navigation */ }
+  try { stopArcade(); stopAllAudio(); arcadePlayLayout(false); } catch (e) { /* game loop never blocks navigation */ }
   currentScreen = name;
   for (var i = 0; i < SCREENS.length; i++) {
     var sec = el('screen-' + SCREENS[i]);
@@ -3009,17 +3009,57 @@ function arcadeRunTimeUp() {
   var dn = over.querySelector('[data-done]');
   if (dn) dn.addEventListener('click', function () { arcadeScreen = 'menu'; renderGame(); });
 }
-/* canvas setup; the wrap must already be unhidden so it has a width */
-function arcadeCanvas(wrapId, canvasId, height) {
+/* ---- play layout: while a game is on screen the page is exactly one window
+   tall (no scrolling): a slim "← Arcade" bar, then the game wrap filling the
+   rest. The canvas keeps its logical size (what the game logic uses) and is
+   scaled with CSS to fit the stage, so every window size plays the same game.
+   Menus and the game's intro page still scroll as normal. */
+var arcadeFit = null; // {canvas, stage, W, H} of the canvas on screen
+function arcadePlayLayout(on) {
+  try { document.body.classList.toggle('arcade-playing', !!on); } catch (e) {}
+  if (!on) { arcadeFit = null; window.arcadeDrawScale = 1; }
+}
+function arcadeFitScale(stage, W, H) {
+  var sw = stage.clientWidth || W, sh = stage.clientHeight || H;
+  return Math.max(0.2, Math.min(sw / W, sh / H));
+}
+function arcadeRefit() {
+  var f = arcadeFit;
+  if (!f || !f.canvas || !f.canvas.isConnected) return;
+  var k = arcadeFitScale(f.stage, f.W, f.H);
+  f.canvas.style.width = Math.floor(f.W * k) + 'px';
+  f.canvas.style.height = Math.floor(f.H * k) + 'px';
+}
+window.addEventListener('resize', function () { if (arcadeFit) arcadeRefit(); });
+/* canvas setup; the wrap must already be unhidden. `size` is the game's
+   logical height (the width then follows the window's shape, 300–520), or
+   function (stageW, stageH) returning {W, H} for fixed-shape boards. */
+function arcadeCanvas(wrapId, canvasId, size) {
   var wrap = el(wrapId), canvas = el(canvasId);
   if (!wrap || !canvas) return null;
+  arcadePlayLayout(true);
+  try { window.scrollTo(0, 0); } catch (e) {}
+  var stage = canvas.parentNode;
+  canvas.style.width = canvas.style.height = '0px'; // measure the stage, not the old canvas
+  var sw = stage.clientWidth || 340, sh = stage.clientHeight || 480, W, H;
+  if (typeof size === 'function') {
+    var d = size(sw, sh);
+    W = Math.round(d.W); H = Math.round(d.H);
+  } else {
+    H = size || 480;
+    W = Math.round(Math.max(300, Math.min(520, sw * H / sh)));
+  }
+  var k = arcadeFitScale(stage, W, H);
+  canvas.style.width = Math.floor(W * k) + 'px';
+  canvas.style.height = Math.floor(H * k) + 'px';
   var dpr = (typeof window.devicePixelRatio === 'number' && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
-  var W = wrap.clientWidth || 340, H = height || 480;
-  canvas.style.height = H + 'px';
-  try { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); } catch (e) {}
+  var res = Math.min(3, dpr * k); // backing pixels per logical pixel
+  window.arcadeDrawScale = k; // baked art layers render at this scale too
+  try { canvas.width = Math.round(W * res); canvas.height = Math.round(H * res); } catch (e) {}
   var ctx = canvas.getContext('2d');
   if (!ctx) { toast('Game unavailable on this device'); return null; }
-  try { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); } catch (e) {}
+  try { ctx.setTransform(res, 0, 0, res, 0, 0); } catch (e) {}
+  arcadeFit = { canvas: canvas, stage: stage, W: W, H: H };
   return { wrap: wrap, canvas: canvas, ctx: ctx, W: W, H: H };
 }
 function arcadeShowRun(wrapId, overId, startCardId) {
@@ -3029,7 +3069,8 @@ function arcadeShowRun(wrapId, overId, startCardId) {
   if (over) over.hidden = true;
   var sc = el(startCardId);
   if (sc) sc.style.display = 'none';
-  try { wrap.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+  arcadePlayLayout(true);
+  try { window.scrollTo(0, 0); } catch (e) {}
 }
 /* 3-2-1 countdown on the game overlay before the run begins; timers die with stopArcade. */
 var arcadeCountdownTimers = [];
@@ -3156,6 +3197,7 @@ function renderGame() {
   var sec = el('screen-game');
   if (!sec) return;
   stopArcade();
+  arcadePlayLayout(false);
   var def = arcadeScreen !== 'menu' ? arcadeGameDef(arcadeScreen) : null;
   if (def) renderArcadeGameScreen(sec, def);
   else { arcadeScreen = 'menu'; renderArcadeMenu(sec); }
@@ -3178,7 +3220,7 @@ function renderArcadeGameScreen(sec, def) {
   var wr = def.wardrobe || [];
   for (var i = 0; i < wr.length; i++) html += customGrid(wr[i].title, wr[i].list, wr[i].get(), best, def.id + ':' + i);
   html += '<div class="card sprout-wrap game-wrap-' + def.id + '" id="' + def.id + '-wrap" hidden>' +
-    '<canvas id="' + def.id + '-canvas" class="sprout-canvas game-canvas"></canvas>' +
+    '<div class="game-stage"><canvas id="' + def.id + '-canvas" class="sprout-canvas game-canvas"></canvas></div>' +
     '<div class="sprout-over" id="' + def.id + '-over" hidden></div>' +
     (def.extraHtml ? def.extraHtml() : '') + '</div>';
   html += arcadeStartCard(def.id, def.emoji, def.ready ? def.ready() : 'Ready?', def.id + '-start-card');

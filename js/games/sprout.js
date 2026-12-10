@@ -391,7 +391,7 @@ function startSproutRun(practice) {
   G.vy = -G.BOUNCE; // launch immediately — the first jump starts with the run
   arcadeActive = G;
   function toX(e) {
-    try { return e.clientX - canvas.getBoundingClientRect().left; } catch (err) { return G.x; }
+    try { var r = canvas.getBoundingClientRect(); return (e.clientX - r.left) * (G.W / r.width); } catch (err) { return G.x; }
   }
   canvas.onpointerdown = function (e) {
     if (e.preventDefault) e.preventDefault();

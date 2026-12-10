@@ -305,8 +305,10 @@ function startBrickRun(practice) {
   if (!practice && !attempt) return;
   var wrap = el('brick-wrap');
   if (wrap) wrap.hidden = false;
-  var W0 = (wrap && wrap.clientWidth) || 340, size = Math.min(W0 - 28, 372);
-  var setup = arcadeCanvas('brick-wrap', 'brick-canvas', Math.round(size + 58 + 54));
+  var setup = arcadeCanvas('brick-wrap', 'brick-canvas', function (sw) {
+    var W0 = Math.max(300, Math.min(sw, 400)), size = Math.min(W0 - 28, 372);
+    return { W: W0, H: size + 58 + 54 }; // scaled to fit the window
+  });
   if (!setup) return;
   stopArcade();
   if (!practice) arcadeCommitStart('brick');

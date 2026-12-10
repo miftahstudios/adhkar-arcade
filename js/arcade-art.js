@@ -35,6 +35,7 @@ function sproutRoundRect(ctx, x, y, w, h, r) {
 /* ---------------- baking ---------------- */
 function bakeLayer(w, h, paint) {
   var dpr = Math.min(2, (typeof window.devicePixelRatio === 'number' && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1);
+  dpr = Math.min(3, dpr * (window.arcadeDrawScale > 0 ? window.arcadeDrawScale : 1)); // the game canvas may be scaled up to fit
   var c = document.createElement('canvas');
   c.width = Math.max(1, Math.ceil(w * dpr));
   c.height = Math.max(1, Math.ceil(h * dpr));

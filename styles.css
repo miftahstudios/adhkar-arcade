@@ -1145,3 +1145,59 @@ details.home-more[open] > summary { margin-bottom: 10px; }
 @keyframes howtoDrag { 0%, 100% { transform: translateX(-22px); } 50% { transform: translateX(22px); } }
 @keyframes howtoSwipe { 0% { transform: translateX(-24px); opacity: 0; } 20% { opacity: 1; } 80% { transform: translateX(24px); opacity: 1; } 100% { transform: translateX(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .howto-hand, .howto-ring { animation: none !important; } }
+
+/* ---- play layout (body.arcade-playing, set while a game is on screen) ----
+   The page is exactly one window tall: a slim "← Arcade" bar that does not
+   shrink, then the game wrap taking the rest. The canvas sits in .game-stage
+   and is scaled (by app.js) to fit it. On wide windows the game's buttons go
+   in a side column. Menus and intro pages are untouched and still scroll. */
+.game-stage { position: relative; display: flex; align-items: center; justify-content: center; }
+body.arcade-playing {
+  height: 100vh; height: 100dvh; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+body.arcade-playing #app {
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: none;
+  display: flex; flex-direction: column;
+}
+body.arcade-playing #screens {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+  padding: 0 10px 10px;
+}
+body.arcade-playing #bottomnav { display: none; }
+body.arcade-playing #screen-game.active {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; animation: none;
+}
+body.arcade-playing #screen-game > * { display: none; }
+body.arcade-playing #screen-game > .backlink {
+  display: block; flex: 0 0 auto; align-self: flex-start; padding: 8px 0; margin: 0; min-height: 44px;
+}
+body.arcade-playing #screen-game > .sprout-wrap:not([hidden]) {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0;
+  padding: 10px; gap: 8px;
+}
+body.arcade-playing .game-stage { flex: 1 1 0; min-height: 0; min-width: 0; }
+body.arcade-playing .game-stage .game-canvas { flex: 0 0 auto; max-width: none; }
+body.arcade-playing .sprout-over { overflow-y: auto; }
+/* game buttons keep their space while hidden so the board never jumps */
+body.arcade-playing .bd-pad, body.arcade-playing .brick-tools { flex: 0 0 auto; padding: 0; }
+body.arcade-playing .bd-pad[hidden] { display: grid; visibility: hidden; }
+body.arcade-playing .brick-tools[hidden] { display: flex; visibility: hidden; }
+body.arcade-playing .bd-pad .btn-ghost { min-height: 50px; }
+body.arcade-playing .arcade-time-chip { top: 6px; padding: 6px 16px; }
+/* wide windows: buttons in a column beside the board */
+@media (min-width: 640px) and (min-aspect-ratio: 5/4) {
+  body.arcade-playing #screen-game > .sprout-wrap:not([hidden]) { flex-direction: row; }
+  body.arcade-playing .bd-pad, body.arcade-playing .brick-tools { align-self: center; }
+  body.arcade-playing .bd-pad {
+    width: 150px; grid-template-columns: 1fr 1fr; grid-template-areas: "t t" "l r" "d h";
+  }
+  body.arcade-playing .bd-pad [data-bd="T"] { grid-area: t; }
+  body.arcade-playing .bd-pad [data-bd="L"] { grid-area: l; }
+  body.arcade-playing .bd-pad [data-bd="R"] { grid-area: r; }
+  body.arcade-playing .bd-pad [data-bd="D"] { grid-area: d; }
+  body.arcade-playing .bd-pad [data-bd="H"] { grid-area: h; }
+  body.arcade-playing .bd-pad .btn-ghost { min-height: 64px; }
+  body.arcade-playing .brick-tools { width: 150px; flex-direction: column; flex-wrap: nowrap; }
+  body.arcade-playing .brick-tools .btn-ghost { flex: 0 0 auto; }
+}
