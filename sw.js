@@ -3,7 +3,9 @@
    (e.g. https://user.github.io/repo/). Scope is the worker's own directory. */
 'use strict';
 
-var CACHE = 'adhkar-arcade-v33';
+// All Miftah games share one address, so only ever touch caches that start with PREFIX.
+var PREFIX = 'adhkar-arcade-';
+var CACHE = PREFIX + 'v34';
 var SHELL = [
   './',
   'index.html',
@@ -62,7 +64,7 @@ self.addEventListener('activate', function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(keys.map(function (k) {
-        if (k !== CACHE) return caches.delete(k);
+        if (k.indexOf(PREFIX) === 0 && k !== CACHE) return caches.delete(k);
         return null;
       }));
     }).then(function () { return self.clients.claim(); })
@@ -76,7 +78,9 @@ self.addEventListener('fetch', function (event) {
   // cache-first for same-origin requests only (fonts stay network)
   if (url.origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(req, { ignoreSearch: false }).then(function (hit) {
+    caches.open(CACHE).then(function (cache) {
+      return cache.match(req, { ignoreSearch: false });
+    }).then(function (hit) {
       if (hit) return hit;
       return fetch(req).then(function (res) {
         // opportunistically cache successful same-origin GETs
@@ -87,7 +91,7 @@ self.addEventListener('fetch', function (event) {
         return res;
       }).catch(function () {
         // offline + not cached: fall back to the shell for navigations
-        if (req.mode === 'navigate') return caches.match('index.html');
+        if (req.mode === 'navigate') return caches.open(CACHE).then(function (cache) { return cache.match('index.html'); });
         return new Response('', { status: 504, statusText: 'offline' });
       });
     })
